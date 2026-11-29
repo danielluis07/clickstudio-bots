@@ -130,9 +130,14 @@ per Tenant and phone), their Conversation on that Channel, and the message
 | Reason | Meaning |
 | --- | --- |
 | `unknown_channel` | No Channel has the event's phone-number-id, or the WABA id of an `account_update`. |
-| `known_event` | Ignored on purpose: a reaction or removed reaction, a caption edit, a group message (or its edit or revoke), a group's history thread, the media of an imported message, or an `account_update` that changes nothing. |
+| `known_event` | Ignored on purpose: a reaction or removed reaction, a caption edit, a `system` message (a notice from WhatsApp itself, such as a Contact changing their phone number; see below), a group message (or its edit or revoke), a group's history thread, the media of an imported message, or an `account_update` that changes nothing. |
 | `unsupported_event` | The platform does not understand it, for example a message without `from` or an echo without `to`. If it carries a message or an echo, it [alerts](inbox-operations.md#unreadable-events) (#277). |
 | `contact_deleted` | Its Contact was deleted before it was processed. |
+
+A `system` message arrives as if the Contact had written it, but nobody did
+(#278). It is never stored, creates no Contact, never opens the service window,
+raises no Alert, and causes no Handoff or Bot turn. When a Contact changes their
+number, the old and the new one stay separate Contacts.
 
 A `contacts` entry without a `wa_id` or a name only costs the profile name; its message is
 filed. Processing is idempotent, so QStash retries and duplicate jobs are
