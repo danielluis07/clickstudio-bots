@@ -20,7 +20,8 @@ Configure these server-only variables in addition to the existing
 
 The repository configures the integration; creating the US Sentry organization,
 setting its project DSN and an issue alert rule, and setting deployment secrets
-are deployment steps. Without `SENTRY_DSN`, diagnostics go only to the scrubbed
+are deployment steps. Production requires both variables and does not build
+without them; elsewhere they are optional. Without `SENTRY_DSN`, diagnostics go only to the scrubbed
 structured logger. Without `CRON_SECRET`, the daily endpoint returns 503 and
 does not delete anything. Use the DSN supplied by the US project.
 
