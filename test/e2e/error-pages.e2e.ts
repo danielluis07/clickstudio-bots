@@ -20,6 +20,19 @@ test("a notFound() page shows the pt-BR 404", async ({ page, fixtures }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Página não encontrada");
 });
 
+test("a notFound() dashboard page keeps the sidebar, so the person can sign out", async ({
+  page,
+  fixtures,
+}) => {
+  await signIn(page, fixtures.beta.ownerEmail, fixtures.password);
+  await expect(page).toHaveURL("/painel");
+  // Billing is off, so this page is not found.
+  await page.goto("/painel/assinatura");
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Página não encontrada");
+  await expect(page.getByRole("button", { name: "Sair" })).toBeVisible();
+});
+
 test("a failed dashboard page keeps the sidebar, and Tentar de novo recovers", async ({
   page,
   fixtures,
