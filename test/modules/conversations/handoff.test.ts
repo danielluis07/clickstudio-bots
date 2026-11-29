@@ -33,6 +33,7 @@ import { createTestWhatsAppSender } from "@/test/support/whatsapp-sender";
 import { createWebhookInbox } from "@/modules/webhook-inbox";
 import {
   historyChange,
+  mediaMessageChange,
   messageEchoChange,
   metaAppSecret,
   referencingChange,
@@ -827,6 +828,95 @@ test("an audio after a Bot indisponível Handoff returns the Bot, which hands of
     waiting: true,
   });
 });
+
+const mediaPlaceholders = [
+  ["audio", "[Unsupported audio attachment; no caption]"],
+  ["image", "[Unsupported image attachment; no caption]"],
+  ["video", "[Unsupported video attachment; no caption]"],
+  ["document", "[Unsupported document attachment; no caption]"],
+  ["sticker", "[Unsupported sticker attachment; no caption]"],
+  // A kind the platform does not file by name, such as a location.
+  ["location", "[Unsupported attachment; no caption]"],
+] as const;
+
+// Answers the first text, files the media through `send`, marks the Conversation
+// resolved, then returns what the Model was sent for the Contact's next text.
+const answerAfterMedia = async (fixture: Fixture, send: () => Promise<unknown>) => {
+  const { scope, clock, model, sender, conversationId, receive, worker, controls } = fixture;
+  model.script({ text: "O corte custa R$ 80." });
+  await worker.run(conversationId);
+  clock.advance(1000);
+  await send();
+  await controls.resolve(scope, conversationId);
+
+  await receive("Vocês abrem sábado?");
+  model.script({ text: "Abrimos sim." });
+  await worker.run(conversationId);
+
+  expect(sender.sent.at(-1)?.text).toBe("Abrimos sim.");
+  expect(await fixture.ownership()).toMatchObject({ owner: "bot", waiting: false });
+  return model.requests.at(-1)!.messages;
+};
+
+test.each(mediaPlaceholders)(
+  "the Bot answers the Contact's next text after their %s handed off and a Member resolved it",
+  async (type, placeholder) => {
+    const fixture = await setup();
+    const { scope, phoneNumberId, clock, conversationId, deliver, timestamp, replies, ownership } =
+      fixture;
+
+    const messages = await answerAfterMedia(fixture, async () => {
+      await deliver(
+        mediaMessageChange({
+          phoneNumberId,
+          wamid: "wamid.MEDIA1",
+          from: contactPhone,
+          type,
+          timestamp: timestamp(),
+        }),
+      );
+      expect(await ownership()).toMatchObject({ owner: "team", handoffReason: "no_answer" });
+      clock.advance(1000);
+      await replies.sendReply(scope, { conversationId, text: "Já te ouvi, pode vir" });
+    });
+
+    expect(messages).toEqual([
+      { role: "user", text: "Quanto custa?" },
+      { role: "assistant", text: "O corte custa R$ 80." },
+      { role: "user", text: placeholder },
+      { role: "assistant", text: "[Team member] Já te ouvi, pode vir" },
+      { role: "user", text: "Vocês abrem sábado?" },
+    ]);
+  },
+);
+
+test.each(mediaPlaceholders)(
+  "the Bot answers the Contact's next text after a Member's %s from the app, and knows it was sent",
+  async (type, placeholder) => {
+    const fixture = await setup();
+    const { phoneNumberId, deliver, timestamp, ownership } = fixture;
+
+    const messages = await answerAfterMedia(fixture, async () => {
+      await deliver(
+        messageEchoChange({
+          phoneNumberId,
+          wamid: "wamid.APPMEDIA1",
+          to: contactPhone,
+          type,
+          timestamp: timestamp(),
+        }),
+      );
+      expect(await ownership()).toMatchObject({ owner: "team", handoffReason: "app_reply" });
+    });
+
+    expect(messages).toEqual([
+      { role: "user", text: "Quanto custa?" },
+      { role: "assistant", text: "O corte custa R$ 80." },
+      { role: "assistant", text: `[Team member] ${placeholder}` },
+      { role: "user", text: "Vocês abrem sábado?" },
+    ]);
+  },
+);
 
 test("a Handoff quiet for a whole service window returns to the Bot, which answers only the next message", async () => {
   const fixture = await setup();

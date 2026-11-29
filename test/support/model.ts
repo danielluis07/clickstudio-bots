@@ -1,4 +1,4 @@
-import type { Model, ModelRequest, ModelResponse, ModelUsage } from "@/modules/bot";
+import type { Model, ModelMessage, ModelRequest, ModelResponse, ModelUsage } from "@/modules/bot";
 
 type ScriptedResponse = Partial<Omit<ModelResponse, "usage">> & { usage?: Partial<ModelUsage> };
 type Script = ScriptedResponse | Error | ((request: ModelRequest) => ScriptedResponse | Error);
@@ -10,7 +10,17 @@ export type TestModel = Model & {
   script(...scripts: Script[]): void;
 };
 
-// A deterministic provider: answers only what a test scripted.
+// The provider's API answers a blank text, or a message with no content, with a
+// 400. An assistant message may carry only tool calls, with no text at all: the
+// adapter leaves an empty text out, but sends whitespace.
+const isEmpty = (entry: ModelMessage) => {
+  if (entry.role === "tool") return entry.results.length === 0;
+  if (entry.text.trim()) return false;
+  return entry.role === "user" || entry.text !== "" || !entry.toolCalls?.length;
+};
+
+// A deterministic provider: answers only what a test scripted, and refuses an
+// empty message as the real one does, with an error no retry can get past.
 export const createTestModel = (): TestModel => {
   const requests: ModelRequest[] = [];
   const queue: Script[] = [];
@@ -22,6 +32,7 @@ export const createTestModel = (): TestModel => {
     },
     generate: async (request) => {
       requests.push(structuredClone(request));
+      if (request.messages.some(isEmpty)) throw new Error("Empty message content");
       const script = queue.shift();
       if (!script) throw new Error("No scripted model response");
       const response = typeof script === "function" ? script(request) : script;

@@ -40,6 +40,17 @@ Schedule and reply gates still apply. Media arriving during generation hands off
 before the pending reply can pass its send checks. No attachment is downloaded or
 stored, and no transcription or media-understanding adapter is configured.
 
+Later turns replay media without a caption, from the Contact or a Member, as a
+placeholder such as `[Unsupported audio attachment; no caption]`
+(`[Unsupported attachment; no caption]` for a kind that is not filed by name), so
+the Bot knows something was sent
+([#276](https://github.com/danielluis07/clickstudio-bots/issues/276)). A replayed
+message that still has no text is left out: the provider refuses an empty
+message, and every turn would hand off as **Bot indisponível** until the message
+left the replay window. The placeholder is for the replay only. Among the
+unanswered messages of a turn, media without a caption adds nothing, and a turn
+with nothing else to answer is consumed without calling the Model.
+
 QStash signs delivery to `/api/jobs/run-bot-turn`; the route verifies both the
 body and destination and rejects extra fields. Jobs carry only a Conversation
 id. The handler loads the Channel and resolves its `ChannelRoute` from the saved
