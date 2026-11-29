@@ -331,7 +331,7 @@ describe("tRPC router", () => {
       [`tenant:tenant-a:member:${memberId}:alerts`]: ["subscribe"],
     });
     expect(tokenRequest.clientId).toBeString();
-    expect(tokenRequest.ttl).toBe(5 * 60 * 1000);
+    expect(tokenRequest.ttl).toBe(3_600_000);
     expect(tokenRequest.mac).toBeString();
     expect(JSON.stringify(tokenRequest)).not.toContain("private-test-secret");
   });

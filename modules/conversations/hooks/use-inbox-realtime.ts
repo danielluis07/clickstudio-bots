@@ -1,23 +1,24 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { invalidateInbox, startInboxRealtime } from "@/modules/conversations/hooks/realtime";
-import { useTRPC } from "@/trpc/client";
+import { invalidateInbox } from "@/modules/conversations/hooks/realtime";
+import { realtimeConnection } from "@/modules/conversations/hooks/realtime-connection";
+import { useTRPC, useTRPCClient } from "@/trpc/client";
 
 export const useInboxRealtime = () => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const { mutateAsync: issueToken } = useMutation(trpc.realtime.token.mutationOptions());
+  const trpcClient = useTRPCClient();
 
   useEffect(
     () =>
-      startInboxRealtime({
-        issueToken,
+      realtimeConnection.joinInbox({
+        issueToken: () => trpcClient.realtime.token.mutate(),
         invalidate: (ping) => {
           void invalidateInbox(queryClient, trpc, ping);
         },
       }),
-    [issueToken, queryClient, trpc],
+    [queryClient, trpc, trpcClient],
   );
 };

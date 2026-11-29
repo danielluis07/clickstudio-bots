@@ -9,8 +9,8 @@ import {
   createBrowserAlertSignaller,
   setViewedConversation,
 } from "@/modules/conversations/hooks/browser-alert-signals";
-import { startAlertsRealtime } from "@/modules/conversations/hooks/realtime";
-import { useTRPC } from "@/trpc/client";
+import { realtimeConnection } from "@/modules/conversations/hooks/realtime-connection";
+import { useTRPC, useTRPCClient } from "@/trpc/client";
 
 // The bell: the Member's newest Alerts and how many are unread in all.
 export const useAlerts = () => {
@@ -29,7 +29,7 @@ export const useAlertsRealtime = ({
 }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const { mutateAsync: issueToken } = useMutation(trpc.realtime.token.mutationOptions());
+  const trpcClient = useTRPCClient();
   const open = useRef(openConversation);
   useEffect(() => {
     open.current = openConversation;
@@ -52,14 +52,14 @@ export const useAlertsRealtime = ({
         tab: alertTabState(alert.conversationId),
       });
     };
-    return startAlertsRealtime({
-      issueToken,
+    return realtimeConnection.joinAlerts({
+      issueToken: () => trpcClient.realtime.token.mutate(),
       refresh: (alertId) => {
         if (alertId) void signal(alertId).catch(() => {});
         else void queryClient.invalidateQueries(trpc.alerts.list.queryFilter());
       },
     });
-  }, [issueToken, queryClient, trpc]);
+  }, [queryClient, trpc, trpcClient]);
 };
 
 // Puts the unread count in front of the tab title on every dashboard page,
