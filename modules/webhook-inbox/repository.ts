@@ -206,6 +206,7 @@ export const createInboxRepository = (db: Database) => ({
     }
   },
 
+  // Whether this call settled the event: false when it already was.
   async settle(
     id: string,
     processedAt: Date,
@@ -216,9 +217,11 @@ export const createInboxRepository = (db: Database) => ({
           ignoredReason: NonNullable<typeof inboxEvent.$inferSelect.ignoredReason>;
         },
   ) {
-    await db
+    const settled = await db
       .update(inboxEvent)
       .set({ ...outcome, processedAt, errorClass: null, failedAt: null })
-      .where(and(eq(inboxEvent.id, id), inArray(inboxEvent.status, ["pending", "failed"])));
+      .where(and(eq(inboxEvent.id, id), inArray(inboxEvent.status, ["pending", "failed"])))
+      .returning({ id: inboxEvent.id });
+    return settled.length > 0;
   },
 });

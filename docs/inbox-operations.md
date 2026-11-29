@@ -30,7 +30,7 @@ then answer what the caller expects. Two kinds of failure are told apart:
 | Failure | Where it goes |
 | --- | --- |
 | Unexpected: the WhatsApp webhook cannot store a delivery, a Bot job or the inbox failure callback throws, a sweep or daily task fails, a tRPC procedure fails with an internal error, the dead letter | Structured log **and** Sentry |
-| Condition: the inbox queue is not draining, a Tenant's **Bot indisponível** Handoffs jump (see [the sweep](#the-sweep)), or the sweep stopped running (see [the watchdog](#the-watchdog)) | Structured log **and** Sentry, grouped into one issue per kind and Tenant |
+| Condition: a message or app echo could not be read (see [unreadable events](#unreadable-events)), the inbox queue is not draining, a Tenant's **Bot indisponível** Handoffs jump (see [the sweep](#the-sweep)), or the sweep stopped running (see [the watchdog](#the-watchdog)) | Structured log **and** Sentry, grouped into one issue per kind and Tenant |
 | Expected: a Meta call fails (4xx, 5xx, timeout), the Model fails and the turn hands off, an inbox job attempt fails (retries end in the dead letter), an invitation e-mail or realtime ping fails, the queue refuses an enqueue | Structured log only |
 
 Successful message processing and dashboard requests make no Sentry network
@@ -106,6 +106,48 @@ successful HTTP ingestion response acknowledges the alert. Duplicate callbacks a
 concurrent callbacks use a stable Sentry event ID. A callback arriving after
 successful processing cannot reopen the event. A delivered job does not process
 a failed event; only the sweep's automatic replay or an administrator does.
+
+### Unreadable events
+
+Issue: [#277](https://github.com/danielluis07/clickstudio-bots/issues/277).
+
+An event that carries a Contact's message (`messages`) or an app echo
+(`smb_message_echoes`) on a known Channel, but has a shape the platform does not
+understand, settles as `ignored` with `unsupported_event` and alerts
+`inbox_event_unreadable`. The alert carries the Tenant id, the inbox event id and
+the webhook field as `operation`, and nothing else. It is sent once, by the job
+that settles the event: a redelivery, a duplicate job or a replay does not repeat
+it. If Sentry does not receive it, the event stays settled and the log keeps its
+line. Events ignored on purpose
+([`known_event`](whatsapp-setup.md#webhook-inbox)), delivery statuses, history,
+contact sync and `account_update` never raise it.
+
+When it alerts:
+
+1. Tell the Tenant. With `messages`, a Contact's message was not filed and the Bot
+   will not answer it; a Member can read and answer it in the WhatsApp Business
+   app. With `smb_message_echoes`, a Member's reply from the app was not filed and
+   did not silence the Bot; a Member can take the Conversation over in the
+   dashboard. An edit or revoke that could not be read leaves the filed message
+   as it was.
+2. See which fields Meta sent, without reading the content:
+
+   ```sql
+   select field, received_at, jsonb_object_keys(
+     coalesce(payload #> '{value,messages,0}', payload #> '{value,message_echoes,0}')
+   )
+   from inbox_event where id = '<inbox event id>';
+   ```
+
+   A message without `from`, or an echo without `to`, is probably about a person
+   whose phone number WhatsApp hides
+   ([#290](https://github.com/danielluis07/clickstudio-bots/issues/290)). Any other
+   shape is a change in Meta's webhook: compare it with
+   `modules/webhook-inbox/event-readers.ts`. Never paste a payload into an issue.
+3. Fix the reader, or add the event to those ignored on purpose, then resolve the
+   Sentry issue so that the next unreadable event opens it again. **Reprocessar**
+   does not file the event later: an ignored event stays ignored. Its payload is
+   kept for 30 days.
 
 ### Automatic replay
 
@@ -214,6 +256,8 @@ What this does not cover:
 - An event delivered after the deletion that carries older content, such as a
   late history chunk, is not filed (see above) but keeps its payload under
   the 30-day retention below.
+- An [unreadable event](#unreadable-events) without the Contact's phone number
+  has no address either, and follows the 30-day retention.
 - A signed delivery the platform could not split is stored whole as
   `unrecognized`, with no address, and also follows the 30-day retention.
 - A hash dedupe key is a SHA-256 of the event's content. It holds no readable

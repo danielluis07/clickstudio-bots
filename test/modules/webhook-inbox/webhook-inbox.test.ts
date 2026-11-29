@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import {
   channel,
@@ -24,9 +24,12 @@ import { createTestWhatsAppSender } from "@/test/support/whatsapp-sender";
 import { createTestNotifier, type TestNotifier } from "@/test/support/notifier";
 import {
   accountUpdateDelivery,
+  contactSyncChange,
+  historyChange,
   messageEchoChange,
   metaAppSecret,
   metaDelivery,
+  reactionChange,
   referencingChange,
   signMetaDelivery,
   statusChange,
@@ -991,5 +994,197 @@ describe("Delivery statuses", () => {
       { wamid: "wamid.OUT1", status: "pending" },
     ]);
     expect(await conversationsOf(tenantB)).toEqual([]);
+  });
+});
+
+describe("Events the platform does not file", () => {
+  let alerts: Diagnostic[];
+  let logs: Diagnostic[];
+
+  beforeEach(() => {
+    alerts = [];
+    logs = [];
+    inbox = createWebhookInbox({
+      db,
+      clock,
+      queue,
+      notifier,
+      appSecret: metaAppSecret,
+      diagnostics: {
+        log: (entry) => logs.push(entry),
+        alert: async (entry) => {
+          alerts.push(entry);
+        },
+      },
+    });
+  });
+
+  // Replaces or, with undefined, removes fields of a change's only message or
+  // echo, as a delivery from Meta would carry it.
+  const withItem = (
+    change: { field: string; value: Record<string, unknown> },
+    key: "messages" | "message_echoes",
+    fields: Record<string, unknown>,
+  ) => ({
+    ...change,
+    value: { ...change.value, [key]: [{ ...(change.value[key] as object[])[0], ...fields }] },
+  });
+  const inboundText = (fields: Record<string, unknown>) =>
+    withItem(
+      textMessageChange({ phoneNumberId: "300", wamid: "wamid.U1", body: "Conteúdo privado" }),
+      "messages",
+      fields,
+    );
+  const echoText = (fields: Record<string, unknown>) =>
+    withItem(
+      messageEchoChange({ phoneNumberId: "300", wamid: "wamid.U2", body: "Resposta privada" }),
+      "message_echoes",
+      fields,
+    );
+  const edit = (by: "contact" | "app", message: unknown, fields: Record<string, unknown> = {}) =>
+    withItem(
+      referencingChange({ phoneNumberId: "300", wamid: "wamid.EDIT", type: "edit", by }),
+      by === "contact" ? "messages" : "message_echoes",
+      { edit: { original_message_id: "wamid.ORIGINAL", message }, ...fields },
+    );
+  const metadata = { display_phone_number: "5511999990000", phone_number_id: "300" };
+  const reaction = { type: "reaction", text: undefined, reaction: { message_id: "wamid.OUT" } };
+  const captionEdit = { type: "image", image: { caption: "Nova legenda", id: "media" } };
+
+  // Every event of one delivery is processed; returns how each settled.
+  const deliver = async (body: string) => {
+    await receive(body);
+    const ids = queue.jobs.map(({ inboxEventId }) => inboxEventId);
+    await runJobs();
+    return db
+      .select({
+        id: inboxEvent.id,
+        status: inboxEvent.status,
+        ignoredReason: inboxEvent.ignoredReason,
+      })
+      .from(inboxEvent)
+      .where(inArray(inboxEvent.id, ids));
+  };
+
+  test.each([
+    ["a reaction", reactionChange({ phoneNumberId: "300", wamid: "w", reactedWamid: "o" })],
+    [
+      "a removed reaction",
+      reactionChange({ phoneNumberId: "300", wamid: "w", reactedWamid: "o", emoji: "" }),
+    ],
+    ["a removed reaction without an emoji", inboundText(reaction)],
+    ["a reaction from the app", echoText(reaction)],
+    ["a group message", inboundText({ group_id: "120363000000000001" })],
+    ["a group message without a sender", inboundText({ group_id: "1203", from: undefined })],
+    ["an echo to a group", echoText({ group_id: "1203", to: undefined })],
+    ["a caption edit", edit("contact", captionEdit)],
+    ["a caption edit without a sender", edit("contact", captionEdit, { from: undefined })],
+    ["a caption edit from the app", edit("app", captionEdit)],
+    [
+      "a history thread that is not a Contact's",
+      historyChange({ phoneNumberId: "300", threads: [{ id: "1203@g.us", messages: [] }] }),
+    ],
+  ])("%s is known, and raises no alert", async (_name, change) => {
+    expect(await deliver(metaDelivery(change))).toMatchObject([
+      { status: "ignored", ignoredReason: "known_event" },
+    ]);
+    expect(await conversationsOf(tenantA)).toEqual([]);
+    expect(alerts).toEqual([]);
+  });
+
+  test.each([
+    ["a message without a sender", "messages", inboundText({ from: undefined })],
+    ["a text without a body", "messages", inboundText({ text: undefined })],
+    ["an echo without a recipient", "smb_message_echoes", echoText({ to: undefined })],
+    [
+      "an edit without a sender",
+      "messages",
+      edit("contact", { type: "text", text: { body: "Editado" } }, { from: undefined }),
+    ],
+  ])("%s is unsupported and alerts without its content", async (_name, field, change) => {
+    const [settled] = await deliver(metaDelivery(change));
+    expect(settled).toMatchObject({ status: "ignored", ignoredReason: "unsupported_event" });
+    // Exactly these fields: no content, name or phone number.
+    expect(alerts).toEqual([
+      {
+        kind: "inbox_event_unreadable",
+        tenantId: "tenant-a",
+        inboxEventId: settled.id,
+        operation: field,
+      },
+    ]);
+  });
+
+  test("an unreadable message alerts once, however often it is delivered or replayed", async () => {
+    await db
+      .insert(user)
+      .values({ id: "admin", name: "Admin", email: "admin@example.com", role: "admin" });
+    const body = metaDelivery(inboundText({ from: undefined }));
+    await receive(body);
+    const [{ inboxEventId }] = queue.take();
+    await Promise.all([inbox.process(inboxEventId), inbox.process(inboxEventId)]);
+    await receive(body);
+    await runJobs();
+    expect(await inbox.process(inboxEventId)).toEqual({ ok: true, status: "ignored" });
+    expect(await inbox.replay("admin", inboxEventId)).toEqual({ ok: true, status: "ignored" });
+
+    expect(alerts).toHaveLength(1);
+  });
+
+  test("an alert Sentry does not receive still settles the event", async () => {
+    inbox = createWebhookInbox({
+      db,
+      clock,
+      queue,
+      notifier,
+      appSecret: metaAppSecret,
+      diagnostics: {
+        log: (entry) => logs.push(entry),
+        alert: async () => {
+          throw new Error("Diagnostic delivery failed");
+        },
+      },
+    });
+    expect(await deliver(metaDelivery(inboundText({ from: undefined })))).toMatchObject([
+      { status: "ignored", ignoredReason: "unsupported_event" },
+    ]);
+    expect(logs).toMatchObject([
+      { kind: "diagnostic_delivery_failed", operation: "inbox_event_unreadable" },
+    ]);
+  });
+
+  test.each([
+    ["a status", statusChange({ phoneNumberId: "300", wamid: "w", status: "new" as "sent" })],
+    ["errors alone", { field: "messages", value: { metadata, errors: [{ code: 131000 }] } }],
+    ["history", { field: "history", value: { metadata, history: [{}] } }],
+    ["history media", { field: "history", value: { metadata, messages: [{ id: "w" }] } }],
+    ["contact sync", contactSyncChange({ phoneNumberId: "300", contacts: [{ phone: "?" }] })],
+    ["an account update", { field: "account_update", value: { metadata, event: "NEW" } }],
+  ])("%s the platform does not understand raises no alert", async (_name, change) => {
+    expect(await deliver(metaDelivery(change))).toMatchObject([
+      { status: "ignored", ignoredReason: "unsupported_event" },
+    ]);
+    expect(alerts).toEqual([]);
+  });
+
+  test("an unreadable message to an unknown Channel raises no alert", async () => {
+    const change = inboundText({ from: undefined });
+    const unknown = { ...metadata, phone_number_id: "999" };
+    expect(
+      await deliver(metaDelivery({ ...change, value: { ...change.value, metadata: unknown } })),
+    ).toMatchObject([{ status: "ignored", ignoredReason: "unknown_channel" }]);
+    expect(alerts).toEqual([]);
+  });
+
+  test("a message whose contacts entry has no wa_id is filed without a profile name", async () => {
+    const change = textMessageChange({ phoneNumberId: "300", wamid: "wamid.A1", body: "Olá!" });
+    const contacts = [{ profile: { name: "Maria Teste" } }];
+    expect(
+      await deliver(metaDelivery({ ...change, value: { ...change.value, contacts } })),
+    ).toMatchObject([{ status: "processed", ignoredReason: null }]);
+    expect(await conversationsOf(tenantA)).toMatchObject([
+      { contactPhone: "5511988887777", contactProfileName: null, messages: [{ text: "Olá!" }] },
+    ]);
+    expect(alerts).toEqual([]);
   });
 });

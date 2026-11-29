@@ -179,6 +179,16 @@ test("condition alerts keep their counts and group in Sentry by kind and Tenant"
     fingerprint: ["inbox_queue_stale", "all"],
     tags: { kind: "inbox_queue_stale", ageSeconds: 960 },
   });
+  const unreadable = {
+    kind: "inbox_event_unreadable",
+    tenantId,
+    inboxEventId: "019a0871-5e00-7000-8000-000000000003",
+    operation: "smb_message_echoes",
+  };
+  expect(scrubSentryEvent({ type: undefined, extra: { diagnostic: unreadable } })).toMatchObject({
+    fingerprint: ["inbox_event_unreadable", tenantId],
+    tags: unreadable,
+  });
   // Thrown errors keep Sentry's own grouping.
   expect(
     scrubSentryEvent({ type: undefined, extra: { diagnostic: { kind: "bot_job_failed" } } }),

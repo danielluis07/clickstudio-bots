@@ -31,7 +31,13 @@ const inboundMessageEventSchema = z.object({
   field: z.literal("messages"),
   value: z.object({
     contacts: z
-      .array(z.object({ wa_id: z.string(), profile: z.object({ name: z.string() }).optional() }))
+      .array(
+        // Meta leaves the wa_id out for some people with a WhatsApp username.
+        z.object({
+          wa_id: z.string().optional(),
+          profile: z.object({ name: z.string() }).optional(),
+        }),
+      )
       .optional(),
     messages: z.tuple([
       z.looseObject({
@@ -319,6 +325,56 @@ export const readAppContact = (payload: unknown): AppContact | null => {
       : null;
   return { phone: phone.data, name, changedAt: change.metadata.timestamp };
 };
+
+// A message or echo the product ignores on purpose, whoever it is from: it
+// names a group, reacts to a message, or edits a media caption.
+const ignoredItemSchema = z.union([
+  z.object({ group_id: z.string().min(1) }),
+  z.object({ type: z.literal("reaction") }),
+  z.object({
+    type: z.literal("edit"),
+    edit: z.object({ message: z.object({ type: z.enum(["image", "video", "document"]) }) }),
+  }),
+]);
+
+const ignoredEventSchema = z.discriminatedUnion("field", [
+  z.object({
+    field: z.literal("messages"),
+    value: z.object({ messages: z.tuple([ignoredItemSchema]) }),
+  }),
+  z.object({
+    field: z.literal("smb_message_echoes"),
+    value: z.object({ message_echoes: z.tuple([ignoredItemSchema]) }),
+  }),
+  z.object({
+    field: z.literal("history"),
+    value: z.object({
+      history: z.tuple([
+        z.object({ threads: z.tuple([z.object({ id: z.string().endsWith("@g.us") })]) }),
+      ]),
+    }),
+  }),
+]);
+
+// Whether the product ignores the event on purpose, rather than because it
+// does not understand it. Asked only about an event no reader above reads.
+export const isIgnoredOnPurpose = (payload: unknown) =>
+  ignoredEventSchema.safeParse(payload).success;
+
+const messageItemSchema = z.discriminatedUnion("field", [
+  z.object({
+    field: z.literal("messages"),
+    value: z.object({ messages: z.array(z.unknown()).min(1) }),
+  }),
+  z.object({
+    field: z.literal("smb_message_echoes"),
+    value: z.object({ message_echoes: z.array(z.unknown()).min(1) }),
+  }),
+]);
+
+// Whether the event carries something a Contact or the app sent, so that not
+// understanding it may lose a message or a Handoff.
+export const carriesMessage = (payload: unknown) => messageItemSchema.safeParse(payload).success;
 
 // The WABA an event names: Meta's entry id, kept on every split event.
 export const readWabaId = (payload: unknown) => {

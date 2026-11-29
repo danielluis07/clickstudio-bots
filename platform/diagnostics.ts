@@ -52,6 +52,7 @@ export type ErrorClass = (typeof errorClasses)[number];
 export const diagnosticKinds = [
   "inbox_processing_failed",
   "inbox_dead_letter",
+  "inbox_event_unreadable",
   "inbox_enqueue_failed",
   "inbox_failure_callback_failed",
   "inbox_replay_failed",
@@ -81,14 +82,15 @@ export const diagnosticKinds = [
 
 export type DiagnosticKind = (typeof diagnosticKinds)[number];
 
-// Kinds that report a condition the sweep or the daily cron observed, not a
-// thrown error. Sentry groups each into one issue (per Tenant where it names
-// one), however many runs see it.
+// Kinds that report a condition the sweep, the daily cron or an inbox job
+// observed, not a thrown error. Sentry groups each into one issue (per Tenant
+// where it names one), however many runs or events see it.
 export const conditionKinds = [
   "bot_handoff_spike",
   "inbox_queue_stale",
   "sweep_stale",
   "channel_unhealthy",
+  "inbox_event_unreadable",
 ] as const satisfies readonly DiagnosticKind[];
 
 export type Diagnostic = {
@@ -106,8 +108,9 @@ export type Diagnostic = {
   fbtraceId?: string;
   providerStatus?: number;
   providerRequestId?: string;
-  // A code-defined name: the tRPC path, maintenance task, Meta call or the
-  // Channel health an unhealthy Channel reached.
+  // A code-defined name: the tRPC path, maintenance task, Meta call, the
+  // Channel health an unhealthy Channel reached or an unreadable event's
+  // webhook field.
   operation?: string;
   inboxEventId?: string;
   tenantId?: string;
@@ -345,20 +348,27 @@ export const logError = (
   log: (entry: Diagnostic) => void = writeDiagnostic,
 ) => log(errorEntry(kind, error, context));
 
-// Records an unexpected failure and sends it to Sentry. It never throws: a
-// boundary still answers its caller when Sentry is down, and the record is
-// already in the log before delivery is attempted.
+// Records a diagnostic and sends it to Sentry. It never throws: a boundary
+// still answers its caller when Sentry is down, and the record is already in
+// the log before delivery is attempted.
+export const sendAlert = async (diagnostics: Diagnostics | undefined, entry: Diagnostic) => {
+  if (!diagnostics) return writeDiagnostic(entry);
+  try {
+    await diagnostics.alert(entry);
+  } catch (deliveryError) {
+    logError(
+      "diagnostic_delivery_failed",
+      deliveryError,
+      { operation: entry.kind },
+      diagnostics.log,
+    );
+  }
+};
+
+// Records an unexpected failure and sends it to Sentry. Never throws either.
 export const reportError = async (
   diagnostics: Diagnostics | undefined,
   kind: DiagnosticKind,
   error: unknown,
   context: Omit<Diagnostic, "kind"> = {},
-) => {
-  const entry = errorEntry(kind, error, context);
-  if (!diagnostics) return writeDiagnostic(entry);
-  try {
-    await diagnostics.alert(entry);
-  } catch (deliveryError) {
-    logError("diagnostic_delivery_failed", deliveryError, { operation: kind }, diagnostics.log);
-  }
-};
+) => sendAlert(diagnostics, errorEntry(kind, error, context));

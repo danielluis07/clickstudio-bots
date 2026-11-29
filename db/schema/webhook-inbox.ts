@@ -39,8 +39,9 @@ export const inboxEvent = pgTable(
     // an administrator's bulk replay, put it back on the queue (#135).
     autoRetries: integer("auto_retries").notNull().default(0),
     retriedAt: timestamp("retried_at", { withTimezone: true }),
-    // `known_event`: an event Meta documents that never changes what the
-    // platform does, such as most `account_update` events.
+    // `known_event`: an event the product ignores on purpose, such as a
+    // reaction, a group message or most `account_update` events.
+    // `unsupported_event`: one the platform does not understand.
     ignoredReason: text("ignored_reason", {
       enum: ["unknown_channel", "unsupported_event", "known_event", "contact_deleted"],
     }),
