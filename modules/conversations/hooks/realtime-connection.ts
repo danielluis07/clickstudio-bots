@@ -13,6 +13,7 @@ type RealtimeClient = {
       off(event: "attached" | "update", listener: () => void): void;
     };
   };
+  connection: { on(event: "failed", listener: () => void): unknown };
   connect(): void;
   close(): void;
 };
@@ -112,8 +113,8 @@ const isRefusal = (error: unknown) =>
   ["UNAUTHORIZED", "FORBIDDEN", "PRECONDITION_FAILED"].includes(error.data?.code);
 
 // Opens a connection and retries transient startup failures every five
-// seconds. `onEnd` runs if it ends on its own: refused, or authorization
-// changed.
+// seconds. `onEnd` runs if it ends on its own: refused,
+// authorization changed, or failed for good.
 const openConnection = ({
   issueToken,
   loadClient,
@@ -183,6 +184,9 @@ const openConnection = ({
         unsubscribe();
         client.close();
       };
+      // The SDK never leaves this state, so the next screen to join needs a
+      // new client.
+      client.connection.on("failed", end);
       client.connect();
     } catch (error) {
       if (disposed) return;

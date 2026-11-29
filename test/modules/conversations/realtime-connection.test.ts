@@ -30,7 +30,9 @@ const createFakeClient = (authCallback: AuthCallback) => {
     string,
     { listeners: Map<string, Listener>; states: Map<string, () => void> }
   >();
+  let onFailed: (() => void) | undefined;
   const fake = {
+    fail: () => onFailed?.(),
     connected: false,
     closed: false,
     channelNames: () => [...channels.keys()],
@@ -51,6 +53,11 @@ const createFakeClient = (authCallback: AuthCallback) => {
       }),
   };
   const client = {
+    connection: {
+      on: (_event: "failed", listener: () => void) => {
+        onFailed = listener;
+      },
+    },
     channels: {
       get: (name: string) => {
         const channel = channels.get(name) ?? { listeners: new Map(), states: new Map() };
@@ -302,6 +309,20 @@ test.each(["UNAUTHORIZED", "FORBIDDEN", "PRECONDITION_FAILED"])(
     expect(client.closed).toBe(true);
   },
 );
+
+test("a connection Ably fails for good is replaced when a screen joins", async () => {
+  const tab = setUp();
+  const bell = tab.openBell();
+  await settle();
+  tab.clients[0].fail();
+  expect(tab.clients[0].closed).toBe(true);
+
+  tab.openInbox();
+  await settle();
+  expect(tab.clients).toHaveLength(2);
+  tab.clients[1].deliver(access.alertsChannel, "alert", { alertId: "alert-a" });
+  expect(bell.pings).toEqual(["alert-a"]);
+});
 
 test("a temporary startup failure retries after five seconds, once for the whole tab", async () => {
   jest.useFakeTimers();
