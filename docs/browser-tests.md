@@ -15,6 +15,7 @@ real browser and that Cache Components serve the protected segments.
 | The owner reaches Configurações from the sidebar and sees Canal, Equipe and Termos aceitos | `test/e2e/settings.e2e.ts` |
 | A new owner gets the Tour on the Painel, skips it, does not get it again after a reload, and replays it with "Ver tour" from another page | `test/e2e/tour.e2e.ts` |
 | The owner's Painel shows Primeiros passos, the KPI row counting the seeded Conversation, both charts and the Handoff list, and the period selector changes the stats but not the reply meter | `test/e2e/overview.e2e.ts` |
+| An unmatched URL and a `notFound()` page show the pt-BR 404; a failed Configurações keeps the sidebar, and "Tentar de novo" recovers once the cause is gone | `test/e2e/error-pages.e2e.ts` |
 
 Spec files end in `.e2e.ts`, not `.spec.ts` or `.test.ts`, so `bun test`
 does not pick them up.

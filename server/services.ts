@@ -52,12 +52,12 @@ import {
 } from "@/server/webhook-routes";
 import { createAblyRealtime } from "@/platform/ably";
 import type { Notifier } from "@/platform/notifier";
-import { createDiagnostics } from "@/platform/sentry";
+import { diagnostics } from "@/server/diagnostics";
 import { createDailyCronRoute } from "@/server/daily-cron";
 import { createBotJobRoute } from "@/server/bot-jobs";
 import { alertStaleSweep, createSweepRoute, recordSweepRun } from "@/server/sweep";
 
-export const diagnostics = createDiagnostics({ dsn: env.SENTRY_DSN });
+export { diagnostics };
 
 export const realtime = env.ABLY_API_KEY ? createAblyRealtime({ apiKey: env.ABLY_API_KEY }) : null;
 // Messaging continues when realtime has not been configured locally.
