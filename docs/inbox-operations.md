@@ -29,7 +29,7 @@ then answer what the caller expects. Two kinds of failure are told apart:
 
 | Failure | Where it goes |
 | --- | --- |
-| Unexpected: the WhatsApp webhook cannot store a delivery, a Bot job or the inbox failure callback throws, a sweep or daily task fails, a tRPC procedure fails with an internal error, the dead letter | Structured log **and** Sentry |
+| Unexpected: the WhatsApp webhook cannot store a delivery, a Bot job or the inbox failure callback throws, a sweep or daily task fails, a tRPC procedure fails with an internal error, a page, Server Action, route handler or the proxy throws and nothing catches it (`request_failed`), the dead letter | Structured log **and** Sentry |
 | Condition: a message or app echo could not be read (see [unreadable events](#unreadable-events)), the inbox queue is not draining, a Tenant's **Bot indisponível** Handoffs jump (see [the sweep](#the-sweep)), or the sweep stopped running (see [the watchdog](#the-watchdog)) | Structured log **and** Sentry, grouped into one issue per kind and Tenant |
 | Expected: a Meta call fails (4xx, 5xx, timeout), the Model fails and the turn hands off, an inbox job attempt fails (retries end in the dead letter), an invitation e-mail or realtime ping fails, the queue refuses an enqueue | Structured log only |
 
@@ -51,7 +51,8 @@ A record (`platform/diagnostics.ts`) may carry: the diagnostic kind, the error
 class and the innermost known cause class, stack frames, Postgres SQLSTATE,
 Meta's HTTP status, `code`, `error_subcode` and `fbtrace_id`, the Model
 provider's status and request id, a code-defined operation name (tRPC path,
-task, Meta call) and the Tenant, Conversation and inbox event ids. It never
+task, Meta call, or the kind of route that threw), the Tenant, Conversation and
+inbox event ids, and Next's error digest. It never
 carries error messages, request or response bodies, message text, names or
 phone numbers. Each field is rebuilt from an allowlist and validated, never
 copied. Stack frames are code locations only: they are read from what the
@@ -67,7 +68,14 @@ explicit reports are captured. `beforeSend` rebuilds each event from the
 scrubbed diagnostic alone, removing request data, users, breadcrumbs, contexts,
 error messages and attachments; its frames become the event's stack trace.
 Structured logs use the same allowlist. SDK buffering is flushed before the
-route returns (tRPC reports after its response, through `waitUntil`).
+route returns (tRPC and `request_failed` report through `waitUntil`, so no
+response waits on them).
+
+`instrumentation.ts` reports uncaught errors (#280). It reads only the error,
+its digest and the route type; `redirect()` and `notFound()` are not failures.
+The digest is a hash. To follow a report from a person, take the **Código do
+erro** on their screen, search the server log for it, and search Sentry for the
+`digest` tag. The same failure has the same digest in every request.
 
 ## Find and replay an event
 

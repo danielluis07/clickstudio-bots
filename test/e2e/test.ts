@@ -50,6 +50,23 @@ export const resetTour = async (email: string) => {
   }
 };
 
+// Renames a table away while `run` executes, so the pages that read it fail
+// the way they do when the database refuses a query.
+export const withTableMissing = async (table: string, run: () => Promise<void>) => {
+  const client = new Client({ connectionString: e2eDatabaseUrl() });
+  await client.connect();
+  try {
+    await client.query(`alter table ${table} rename to ${table}_missing`);
+    try {
+      await run();
+    } finally {
+      await client.query(`alter table ${table}_missing rename to ${table}`);
+    }
+  } finally {
+    await client.end();
+  }
+};
+
 export const signIn = async (page: Page, email: string, password: string) => {
   await resetSignInAttempts();
   await page.goto("/entrar");

@@ -72,6 +72,7 @@ export const diagnosticKinds = [
   "email_send_failed",
   "notification_failed",
   "trpc_procedure_failed",
+  "request_failed",
   "diagnostic_delivery_failed",
   "database_connection_lost",
   "billing_notification_failed",
@@ -108,7 +109,11 @@ export type Diagnostic = {
   fbtraceId?: string;
   providerStatus?: number;
   providerRequestId?: string;
-  // A code-defined name: the tRPC path, maintenance task, Meta call, the
+  // Next's hash of an uncaught error. Its stdout line and the error page the
+  // person saw carry the same one.
+  digest?: string;
+  // A code-defined name: the tRPC path, maintenance task, Meta call, the kind
+  // of route an uncaught error came from ("render", "action", …), the
   // Channel health an unhealthy Channel reached or an unreadable event's
   // webhook field.
   operation?: string;
@@ -132,6 +137,10 @@ export interface Diagnostics {
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Vendor ids always contain a letter, so a phone number never passes.
 const vendorIdPattern = /^(?=.*[A-Za-z])[A-Za-z0-9_-]{1,128}$/;
+// Next's string hash is a 32-bit unsigned integer, so a phone number with its
+// country code is too large to pass.
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{1,10}$/.test(value) && Number(value) <= 0xffff_ffff;
 const operationPattern = /^[a-z][A-Za-z0-9._-]{0,63}$/;
 // A frame is `location` or `name (location)`. Names are code identifiers,
 // so words separated by spaces (prose) never match.
@@ -171,6 +180,7 @@ export const scrubDiagnostic = (input: unknown): Diagnostic => {
   for (const key of ["fbtraceId", "providerRequestId"] as const)
     if (typeof source[key] === "string" && vendorIdPattern.test(source[key]))
       clean[key] = source[key];
+  if (isDigest(source.digest)) clean.digest = source.digest;
   if (typeof source.operation === "string" && operationPattern.test(source.operation))
     clean.operation = source.operation;
   for (const key of ["inboxEventId", "tenantId", "conversationId"] as const) {
