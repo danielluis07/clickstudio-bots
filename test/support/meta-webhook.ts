@@ -182,6 +182,34 @@ export const reactionChange = ({
   },
 });
 
+// A notice WhatsApp itself sends about a Contact, such as a new phone number,
+// delivered as if it were one of their messages.
+export const systemMessageChange = ({
+  phoneNumberId,
+  wamid,
+  from = "5511988887777",
+  timestamp = "1792497900",
+}: Metadata & { wamid: string; from?: string; timestamp?: string }) => ({
+  field: "messages",
+  value: {
+    messaging_product: "whatsapp",
+    metadata: { display_phone_number: "5511999990000", phone_number_id: phoneNumberId },
+    messages: [
+      {
+        from,
+        id: wamid,
+        timestamp,
+        type: "system",
+        system: {
+          body: `User A changed from ${from} to 5511977776666`,
+          wa_id: "5511977776666",
+          type: "user_changed_number",
+        },
+      },
+    ],
+  },
+});
+
 // A message the business sent from the WhatsApp Business app or a companion
 // device, echoed to the platform through coexistence. A media echo carries
 // Meta's media id and, when the Member wrote one, a caption.
