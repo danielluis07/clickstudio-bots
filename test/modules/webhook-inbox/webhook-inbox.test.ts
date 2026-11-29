@@ -33,6 +33,7 @@ import {
   referencingChange,
   signMetaDelivery,
   statusChange,
+  systemMessageChange,
   textMessageChange,
 } from "@/test/support/meta-webhook";
 
@@ -1075,6 +1076,9 @@ describe("Events the platform does not file", () => {
     ],
     ["a removed reaction without an emoji", inboundText(reaction)],
     ["a reaction from the app", echoText(reaction)],
+    ["a system message", systemMessageChange({ phoneNumberId: "300", wamid: "w" })],
+    ["a system message without a sender", inboundText({ type: "system", from: undefined })],
+    ["a system message from the app", echoText({ type: "system", text: undefined })],
     ["a group message", inboundText({ group_id: "120363000000000001" })],
     ["a group message without a sender", inboundText({ group_id: "1203", from: undefined })],
     ["an echo to a group", echoText({ group_id: "1203", to: undefined })],
@@ -1104,6 +1108,7 @@ describe("Events the platform does not file", () => {
       { status: "ignored", ignoredReason: "known_event" },
     ]);
     expect(await conversationsOf(tenantA)).toEqual([]);
+    expect(await db.$count(contact)).toBe(0);
     expect(await db.$count(messageChange)).toBe(0);
     expect(alerts).toEqual([]);
   });

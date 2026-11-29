@@ -60,11 +60,12 @@ const captionSchema = z.object({ caption: z.string().optional() });
 
 // A live message's kind and text: a text's body, or a media caption. Media
 // content is never fetched or retained. Null for a message that is about
-// another one, or a text without a body.
+// another one, a notice from WhatsApp itself (`system`), or a text without a
+// body.
 const readContent = (
   item: { type: string; text?: { body: string } } & Record<string, unknown>,
 ): Pick<InboundMessage, "type" | "text"> | null => {
-  if (referencingTypes.has(item.type)) return null;
+  if (referencingTypes.has(item.type) || item.type === "system") return null;
   if (item.type === "text") return item.text ? { type: "text", text: item.text.body } : null;
   const type = mediaTypeSchema.catch("unsupported").parse(item.type);
   const media = captionSchema.safeParse(item[item.type]);
@@ -138,8 +139,8 @@ const messageEchoEventSchema = z.object({
 });
 
 // The message a Member sent from the WhatsApp Business app that an inbox
-// event echoes, if any: a text or media of any kind, but never an edit,
-// revoke or reaction, which are about another message.
+// event echoes, if any: a text or media of any kind, but never a system
+// notice, nor an edit, revoke or reaction, which are about another message.
 export const readMessageEcho = (payload: unknown): MessageEcho | null => {
   const parsed = messageEchoEventSchema.safeParse(payload);
   if (!parsed.success) return null;
@@ -330,10 +331,11 @@ export const readAppContact = (payload: unknown): AppContact | null => {
 };
 
 // A message or echo the product ignores on purpose, whoever it is from: it
-// names a group, reacts to a message, or edits a media caption.
+// names a group, reacts to a message, edits a media caption, or is a notice
+// from WhatsApp itself, such as a Contact changing their phone number (#278).
 const ignoredItemSchema = z.union([
   z.object({ group_id: z.string().min(1) }),
-  z.object({ type: z.literal("reaction") }),
+  z.object({ type: z.enum(["reaction", "system"]) }),
   z.object({
     type: z.literal("edit"),
     edit: z.object({ message: z.object({ type: z.enum(["image", "video", "document"]) }) }),

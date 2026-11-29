@@ -37,6 +37,7 @@ import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
 import {
   createConversationRepository,
   createHandoffControls,
+  createMemberAlerts,
   hasUnansweredContactMessages,
   recordInboundMessage,
   recordInboundTextMessage,
@@ -62,6 +63,7 @@ import {
   textMessageChange,
   mediaMessageChange,
   reactionChange,
+  systemMessageChange,
 } from "@/test/support/meta-webhook";
 
 let db: Database;
@@ -243,6 +245,60 @@ test.each([
   expect(model.requests).toHaveLength(2); // The sandbox turn and the answer.
   expect(sender.sent).toHaveLength(1);
 });
+
+test.each(["bot", "team"] as const)(
+  "a system message changes nothing in a Conversation the %s owns",
+  async (owner) => {
+    const {
+      phoneNumberId,
+      clock,
+      scope,
+      activation,
+      conversationId,
+      repository,
+      receive,
+      model,
+      sender,
+      worker,
+      queue,
+      inboxBot,
+      dependencies,
+    } = await setup();
+    await activation.activate(scope);
+    model.script({ text: "O corte custa R$ 80." });
+    await worker.run(conversationId);
+    queue.take();
+    if (owner === "team") await createHandoffControls(dependencies).takeOver(scope, conversationId);
+    const alerts = createMemberAlerts({ db, clock }, scope);
+    const snapshot = async () => ({
+      conversation: await repository.getConversation(conversationId),
+      messages: await repository.listMessages(conversationId),
+      conversations: await repository.listConversations(),
+      alerts: await alerts.list(),
+    });
+    clock.advance(60 * 60 * 1000);
+    const before = await snapshot();
+    expect(before.conversation).toMatchObject({ owner });
+    dependencies.notifier.pings.length = 0;
+
+    await receive(
+      systemMessageChange({
+        phoneNumberId,
+        wamid: "system-wamid",
+        from: "5511999990001",
+        timestamp: String(clock.now().getTime() / 1000),
+      }),
+      "ignored",
+    );
+
+    expect(await snapshot()).toEqual(before);
+    expect(dependencies.notifier.pings).toEqual([]);
+    expect(inboxBot.enqueued).toEqual([]);
+    expect(queue.take()).toHaveLength(0);
+    expect(model.requests).toHaveLength(2); // The sandbox turn and the answer.
+    expect(sender.sent).toHaveLength(1);
+  },
+);
 
 test.each(["image", "video", "document"])(
   "an answerable %s caption is answered without Handoff or a media download",
