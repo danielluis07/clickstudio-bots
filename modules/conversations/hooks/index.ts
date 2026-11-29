@@ -61,13 +61,8 @@ export {
 export { useContactDetailsForm } from "@/modules/conversations/hooks/use-contact-details-form";
 export { useDeleteContact } from "@/modules/conversations/hooks/use-delete-contact";
 export { useReplyComposer } from "@/modules/conversations/hooks/use-reply-composer";
-export {
-  invalidateInbox,
-  startAlertsRealtime,
-  startInboxRealtime,
-  subscribeToAlerts,
-  subscribeToInbox,
-} from "@/modules/conversations/hooks/realtime";
+export { invalidateInbox } from "@/modules/conversations/hooks/realtime";
+export { createRealtimeConnection } from "@/modules/conversations/hooks/realtime-connection";
 export { useInboxRealtime } from "@/modules/conversations/hooks/use-inbox-realtime";
 export {
   botOnlyShare,

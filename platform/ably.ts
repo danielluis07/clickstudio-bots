@@ -31,7 +31,9 @@ export const createAblyRealtime = ({ apiKey }: { apiKey: string }) => {
       const tokenRequest = await client.auth.createTokenRequest({
         clientId: memberId,
         capability: JSON.stringify({ [channel]: ["subscribe"], [alertsChannel]: ["subscribe"] }),
-        ttl: 5 * 60 * 1000,
+        // Each renewal queries Postgres, so a short-lived token would keep
+        // the compute awake for as long as a tab is open (ADR 0011).
+        ttl: 60 * 60 * 1000,
       });
       return { channel, alertsChannel, tokenRequest };
     },

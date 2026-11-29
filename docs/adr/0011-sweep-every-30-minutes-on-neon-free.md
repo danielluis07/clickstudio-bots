@@ -22,6 +22,7 @@ This interval exists because of the Free plan's allowance, not because 30 minute
 - The thresholds that assumed a five-minute cadence follow the interval. `inbox_queue_stale` fires after five minutes plus two intervals (65 minutes). `sweep_stale` fires after three intervals (90 minutes). Automatic replays of failed events (10 minutes, 1 hour, 4 hours) happen at the first run after they are due.
 - The two-to-60-minute window for stranded Contact messages is longer than one interval, so every such message is seen by at least one run. Keep the interval under 58 minutes, and a divisor of 60, since the cron is `*/N`.
 - More cold starts. The first request after a quiet period waits for the compute to wake, usually well under a second. The pool's 5-second connection timeout covers it (README, "Scale to zero").
+- Open dashboard tabs must not keep the compute awake either (#279, 2026-11-29). An Ably token renewal reads the session and the membership, and a five-minute token renewed for as long as a tab stayed open. Tokens now last 60 minutes, and each tab has one Ably connection shared by the inbox and the Alerts instead of two. The trade-off: a removed Member can keep receiving pings for up to an hour instead of five minutes. Pings carry only ids and every read rechecks membership ([Realtime inbox](../realtime-inbox.md#data-and-authorization)).
 - The QStash schedule lives in QStash, so changing the constant does nothing until `bun run sweep:schedule` runs for each environment.
 
 ## When production moves to a paid Neon plan
