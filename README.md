@@ -59,6 +59,26 @@ and the optional provider probe.
 For personal-data incidents, follow the [incident runbook](docs/incident-runbook.md),
 which is pending legal review before go-live.
 
+## Production environment
+
+When `VERCEL_ENV` is `production`, the app also requires the variables below
+(`platform/production-env.ts`). A missing or empty one fails the build, so the
+previous deployment keeps serving ([ADR 0009](docs/adr/0009-production-migrations-gate-the-vercel-promotion.md)).
+The error names the variables and never prints a value. Preview, local
+development and CI run without them, with the feature behind each switched off.
+
+Always required, in every environment: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`.
+
+| Also required in production | For |
+| --- | --- |
+| `SENTRY_DSN`, `CRON_SECRET` | [Monitoring and the daily cron](docs/inbox-operations.md) |
+| `ABLY_API_KEY` | [Realtime inbox](docs/realtime-inbox.md) |
+| `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` | [Jobs and the sweep](docs/inbox-operations.md) |
+| `META_APP_ID`, `META_APP_SECRET`, `META_WHATSAPP_SIGNUP_CONFIG_ID`, `META_WEBHOOK_VERIFY_TOKEN` | [WhatsApp](docs/whatsapp-setup.md) |
+| `WHATSAPP_TOKEN_KEY_VERSION`, `WHATSAPP_TOKEN_KEYS` | [Encrypted WhatsApp tokens](docs/whatsapp-setup.md) |
+| `AI_GATEWAY_API_KEY` or `ANTHROPIC_API_KEY` | [The Bot's Model](docs/bot-sandbox.md) |
+| With `BILLING_ENABLED`: `MERCADO_PAGO_ACCESS_TOKEN`, `MERCADO_PAGO_PUBLIC_KEY`, `MERCADO_PAGO_WEBHOOK_SECRET` | [Billing](docs/billing.md#mercado-pago-setup) |
+
 ## Scripts
 
 | Script                | What it does                                                    |
