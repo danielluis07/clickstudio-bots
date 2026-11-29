@@ -357,12 +357,13 @@ every owner of the Tenant:
 | --- | --- | --- |
 | Trial ending | 3 days before the Trial end, without an active Subscription | the Trial end (an extension is a new event) |
 | Charge failed | A Grace period starts | the Grace period's end |
-| Suspended | The sweep Suspended the Tenant, in the last 23 hours | when it was Suspended |
+| Suspended | The sweep Suspended the Tenant, in the last 3 days | when it was Suspended |
 
-What is due is read from the current state, so a warning that no longer
-applies (the owner subscribed, a retry succeeded) is never sent. Canceled
-Tenants get none. The sweep's `send-billing-warnings` task sends up to 50
-emails per run, and a refused charge's notification also sends that Tenant's
+What is due is read from the current state, again just before each email, so a warning that no longer
+applies (the owner subscribed, a retry succeeded) isn't sent. Canceled
+Tenants get none. A Subscription the owner cancelled with a paid period left
+gets no charge-failed email, and no Trial one if it paid past the Trial end. The sweep's `send-billing-warnings` task sends up to 50
+emails per run, starting none after 20 seconds, and a refused charge's notification also sends that Tenant's
 at once; if that fails, the notification is still applied and the sweep
 sends it later. With several failures, each kind stops at its first and the
 task is reported as `sweep_task_failed`.
@@ -372,7 +373,9 @@ row, claimed with a 60-second lease before the send and marked sent after it.
 An interrupted or failed send is retried by later runs with the row's id as
 Resend's idempotency key. Resend remembers a key for 24 hours, so a row is
 retried only for 23 hours after its first try: if Resend is down for longer,
-that email is lost rather than possibly sent twice.
+that email is lost rather than possibly sent twice. It is also lost if the
+Tenant is renamed or the owner's address changes after a try Resend took:
+Resend refuses the same key with another email.
 
 ## Mercado Pago setup
 

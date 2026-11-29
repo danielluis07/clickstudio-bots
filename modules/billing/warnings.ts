@@ -1,21 +1,34 @@
-import { and, asc, eq, gt, isNotNull, isNull, lte, not, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { billingWarning, member, organization, subscription, user } from "@/db/schema";
-import { hasActiveSubscription } from "@/modules/billing/subscriptions";
+import {
+  billingWarning,
+  billingWarningKinds,
+  member,
+  organization,
+  subscription,
+  user,
+} from "@/db/schema";
+import { cancelledStatus, hasActiveSubscription } from "@/modules/billing/subscriptions";
 import { billingWarningEmail, type BillingWarningKind } from "@/modules/billing/warning-emails";
 import type { Clock } from "@/platform/clock";
 import type { Mailer } from "@/platform/mailer";
-import { dayMs } from "@/platform/time";
+import { dayMs, hourMs } from "@/platform/time";
 
 // How long before the Trial end its owners are emailed.
 const trialEmailMs = 3 * dayMs;
 // Resend remembers an idempotency key for 24 hours. A warning it may already
 // have sent is never retried after that, so no owner gets it twice.
-const retryMs = 23 * 60 * 60 * 1000;
+const retryMs = 23 * hourMs;
+// How long after a suspension its first email may still be sent: an owner who
+// joins later sees the banner instead.
+const suspendedEmailMs = 3 * dayMs;
 // Longer than one call to the mailer takes before it times out (15s).
 const leaseMs = 60_000;
 // How many emails one sweep run sends at most (ADR 0007).
 const sendBatch = 50;
+// No email starts later than this into a run. With the last one's timeout it
+// stays well within the sweep's 60 seconds.
+const sendBudgetMs = 20_000;
 
 export type WarningsConfig = {
   mailer: Mailer;
@@ -24,8 +37,8 @@ export type WarningsConfig = {
 };
 
 // The owners' warning emails (#262). What is due is read from the Tenant's
-// current billing state, so a warning that no longer applies is never sent,
-// and `billing_warning` records each event's email to each owner. Without
+// current billing state, and read again just before each email, so a warning
+// that stopped applying isn't sent, and `billing_warning` records each event's email to each owner. Without
 // `config`, or with billing off, nothing is sent.
 export const createWarnings = ({
   db,
@@ -42,12 +55,17 @@ export const createWarnings = ({
   const events = (now: Date) => ({
     charge_failed: {
       eventAt: subscription.graceEndsAt,
-      happening: and(gt(subscription.graceEndsAt, now), isNull(organization.suspendedAt)),
+      happening: and(
+        gt(subscription.graceEndsAt, now),
+        isNull(organization.suspendedAt),
+        // A late refusal costs nothing once the owner cancelled with a paid
+        // period left: the Bot stops when that ends.
+        or(ne(subscription.status, cancelledStatus), isNull(subscription.paidUntil)),
+      ),
     },
-    // Only lately Suspended: an owner who joins later sees the banner.
     suspended: {
       eventAt: organization.suspendedAt,
-      happening: gt(organization.suspendedAt, new Date(now.getTime() - retryMs)),
+      happening: gt(organization.suspendedAt, new Date(now.getTime() - suspendedEmailMs)),
     },
     trial_ending: {
       eventAt: organization.trialEndsAt,
@@ -56,6 +74,13 @@ export const createWarnings = ({
         lte(organization.trialEndsAt, new Date(now.getTime() + trialEmailMs)),
         isNull(organization.suspendedAt),
         not(hasActiveSubscription),
+        // A cancelled Subscription may have paid for longer than the Trial.
+        or(
+          isNull(subscription.id),
+          ne(subscription.status, cancelledStatus),
+          isNull(subscription.paidUntil),
+          lte(subscription.paidUntil, organization.trialEndsAt),
+        ),
       ),
     },
   });
@@ -69,7 +94,11 @@ export const createWarnings = ({
 
   // The owners still to be emailed about one kind of event, those tried before
   // last, so a refused address doesn't block the others.
-  const due = async (kind: BillingWarningKind, limit: number, tenantId?: string) => {
+  const due = async (
+    kind: BillingWarningKind,
+    limit: number,
+    only: { tenantId?: string; userId?: string } = {},
+  ) => {
     const now = clock.now();
     const { eventAt, happening } = events(now)[kind];
     const rows = await db
@@ -99,7 +128,8 @@ export const createWarnings = ({
           isNotNull(eventAt),
           happening,
           or(isNull(billingWarning.id), retryable(now)),
-          tenantId ? eq(organization.id, tenantId) : undefined,
+          only.tenantId ? eq(organization.id, only.tenantId) : undefined,
+          only.userId ? eq(user.id, only.userId) : undefined,
         ),
       )
       .orderBy(
@@ -114,9 +144,12 @@ export const createWarnings = ({
 
   // Claims the email with one statement before sending it, so of two runs at
   // once one sends. A failed or interrupted send is retried once its lease
-  // expires, with the same idempotency key.
-  const deliver = async ({ mailer, appUrl }: WarningsConfig, warning: Due) => {
-    const { kind, tenantId, userId, eventAt, to, tenantName } = warning;
+  // expires, with the same idempotency key. The warning is read again first,
+  // since sending the ones before it takes time.
+  const deliver = async ({ mailer, appUrl }: WarningsConfig, { kind, tenantId, userId }: Due) => {
+    const [current] = await due(kind, 1, { tenantId, userId });
+    if (!current) return false;
+    const { eventAt, to, tenantName } = current;
     const now = clock.now();
     const leaseUntil = new Date(now.getTime() + leaseMs);
     const [claimed] = await db
@@ -154,21 +187,22 @@ export const createWarnings = ({
   return {
     // Run by the sweep (ADR 0007) after it enforced billing: emails every
     // owner whose Tenant's Trial is ending, charge failed or Bot stopped. The
-    // first failure of a kind ends that kind, since the mailer is likely down
-    // and waiting out each call's timeout would use up the sweep's time limit.
-    // The other kinds still run, so one refused address doesn't block them,
-    // and the failure is then rethrown. Returns how many it sent.
+    // first failure of a kind ends that kind, since the mailer may be down.
+    // The other kinds still run, so a refused address doesn't block them, and
+    // the failure is then rethrown. Returns how many it sent.
     async sendWarnings() {
       if (!enabled || !config) return 0;
+      const deadline = clock.now().getTime() + sendBudgetMs;
       let sent = 0;
       let left = sendBatch;
       const errors: unknown[] = [];
-      for (const kind of ["charge_failed", "suspended", "trial_ending"] as const) {
-        if (!left) break;
-        const warnings = await due(kind, left);
-        left -= warnings.length;
+      for (const kind of billingWarningKinds) {
         try {
-          for (const warning of warnings) if (await deliver(config, warning)) sent += 1;
+          for (const warning of await due(kind, left)) {
+            if (clock.now().getTime() >= deadline) break;
+            left -= 1;
+            if (await deliver(config, warning)) sent += 1;
+          }
         } catch (error) {
           errors.push(error);
         }
@@ -178,12 +212,12 @@ export const createWarnings = ({
     },
 
     // Right after a refused charge's notification. A failure is left to the
-    // sweep, which retries and reports it: Mercado Pago's notification was
-    // applied either way.
+    // sweep, which tries again and reports its own failures: Mercado Pago's
+    // notification was applied either way.
     async sendChargeFailed(tenantId: string) {
       if (!enabled || !config) return;
       try {
-        for (const warning of await due("charge_failed", sendBatch, tenantId))
+        for (const warning of await due("charge_failed", sendBatch, { tenantId }))
           await deliver(config, warning);
       } catch {}
     },

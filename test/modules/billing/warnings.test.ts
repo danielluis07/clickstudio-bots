@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Database } from "@/db/database";
-import { member, organization, user } from "@/db/schema";
+import { member, organization, subscription, user } from "@/db/schema";
 import { createBilling, planAmountCents } from "@/modules/billing";
 import { createPlatformAdmin } from "@/modules/identity";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
@@ -326,4 +326,97 @@ test("a refused address doesn't block the other kinds of warning", async () => {
   expect(mailer.sent.map(({ subject }) => subject)).toEqual([
     "O período de teste de Outra está terminando",
   ]);
+});
+
+// Another Tenant of the same owner, whose Trial ends in a day.
+const seedEndingTrial = async (id: string) => {
+  await db.insert(organization).values({
+    id,
+    name: id,
+    slug: id,
+    trialEndsAt: new Date(clock.now().getTime() + day),
+  });
+  await db.insert(member).values({ organizationId: id, userId: "owner-user", role: "owner" });
+};
+
+test("an owner who subscribes while the run is sending gets no stale warning", async () => {
+  await seedMember("owner");
+  await seedEndingTrial("a-first");
+  await seedEndingTrial("b-second");
+  const second = (await resolveTenantScope(db, { userId: "owner-user" }))!;
+  const send = mailer.send;
+  mailer.send = async (email) => {
+    await send(email);
+    await billing().subscribe({ ...second, tenantId: "b-second" }, card);
+  };
+  await billing().sendWarnings();
+  expect(mailer.sent.map(({ subject }) => subject)).toEqual([
+    "O período de teste de a-first está terminando",
+  ]);
+});
+
+test("a slow mailer ends the run in time for the rest of the sweep, and the next run sends what is left", async () => {
+  await seedMember("owner");
+  for (const id of ["a", "b", "c"]) await seedEndingTrial(id);
+  const send = mailer.send;
+  mailer.send = async (email) => {
+    clock.advance(12_000);
+    await send(email);
+  };
+  await billing().sendWarnings();
+  expect(mailer.sent).toHaveLength(2);
+  await billing().sendWarnings();
+  expect(mailer.sent).toHaveLength(3);
+});
+
+test("a full batch of one kind that fails at its first email doesn't use up the other kinds' share", async () => {
+  await refusedCharge();
+  mailer.sent.length = 0;
+  for (let i = 0; i < 50; i += 1) await seedMember("owner", `refused-${i}`);
+  await seedEndingTrial("other");
+  const send = mailer.send;
+  mailer.send = async (email) => {
+    if (email.to.startsWith("refused-")) throw new Error("Refused");
+    await send(email);
+  };
+  await expect(billing().sendWarnings()).rejects.toThrow("Billing warnings failed");
+  expect(recipients()).toEqual(["owner-user@sorriso.example"]);
+});
+
+test("a Suspended Tenant is still emailed when the sweep's emails didn't run for a day", async () => {
+  await seedMember("owner");
+  await billing().launch();
+  clock.advance(30 * day);
+  await billing().sweep();
+  clock.advance(day);
+  await billing().sendWarnings();
+  expect(mailer.sent).toHaveLength(1);
+});
+
+test("a Tenant whose cancelled Subscription paid past the Trial end isn't told the Bot stops then", async () => {
+  const owner = await seedMember("owner");
+  await billing().launch();
+  await billing().subscribe(owner, card);
+  await billing().cancelSubscription(owner);
+  clock.advance(28 * day);
+  await db.update(subscription).set({ paidUntil: new Date("2027-01-15T12:00:00Z") });
+  await billing().sendWarnings();
+  expect(mailer.sent).toEqual([]);
+
+  // Paid only to the Trial end, it is.
+  await db.update(subscription).set({ paidUntil: new Date("2026-12-31T12:00:00Z") });
+  await billing().sendWarnings();
+  expect(mailer.sent).toHaveLength(1);
+});
+
+test("a late refusal on a Subscription the owner cancelled with a paid month left isn't emailed", async () => {
+  const owner = await subscribedAtTrialEnd();
+  gateway.runCharges();
+  await billing().receiveNotification({ type: "subscription_preapproval", id: "preapproval-1" });
+  clock.advance(day);
+  await billing().cancelSubscription(owner);
+  charge("late-refusal", "rejected");
+  await billing().receiveNotification({ type: "payment", id: "late-refusal" });
+  await billing().sendWarnings();
+  expect(mailer.sent).toEqual([]);
 });

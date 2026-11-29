@@ -31,7 +31,7 @@ const planReason = "ClickStudio Bots: plano mensal";
 // one that never will again.
 const activeStatus = "authorized";
 const pausedStatus = "paused";
-const cancelledStatus = "cancelled";
+export const cancelledStatus = "cancelled";
 
 // The Grace period (ADR 0012): how long after a failed monthly charge the
 // Tenant keeps its Bot while Mercado Pago retries.
@@ -100,8 +100,8 @@ export const createSubscriptions = ({
   clock: Clock;
   enabled: boolean;
   config: SubscriptionsConfig | null;
-  // Told of the Tenant after a refused charge's notification is applied,
-  // repeated notifications included. Must not throw.
+  // Told of the Tenant after a refused payment's notification is
+  // applied, card checks and repeated notifications included. Must not throw.
   onRefusedCharge: (tenantId: string) => Promise<void>;
 }) => {
   // Only owners subscribe (ADR 0012). With billing off, only the platform

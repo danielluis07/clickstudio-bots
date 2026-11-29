@@ -6,8 +6,9 @@ export type BillingWarningKind = (typeof billingWarningKinds)[number];
 
 type Warning = { tenantName: string; eventAt: Date };
 
-// Every text depends only on the event, never on when it is sent, so a retry
-// repeats the same email under the same idempotency key.
+// The texts don't depend on when they are sent, so a retry normally repeats
+// the same email under the same idempotency key. If the Tenant's name or the
+// owner's address changed in between, Resend refuses the key's reuse.
 const copy: Record<
   BillingWarningKind,
   (warning: Warning) => { subject: string; paragraphs: string[]; link: string }
@@ -26,7 +27,7 @@ const copy: Record<
       `A cobrança da assinatura de ${tenantName} no ClickStudio Bots foi recusada.`,
       `O Bot continua respondendo até ${formatDateTime(eventAt)}. Se nenhuma cobrança for aprovada até lá, ele para de responder.`,
     ],
-    link: "Confira a assinatura e o cartão",
+    link: "Confira a assinatura",
   }),
   suspended: ({ tenantName }) => ({
     subject: `O Bot de ${tenantName} parou de responder`,
@@ -34,7 +35,7 @@ const copy: Record<
       `O Bot de ${tenantName} parou de responder porque o negócio está sem uma assinatura em dia no ClickStudio Bots.`,
       "As conversas, os dados e as respostas da equipe continuam funcionando. O Bot volta a responder assim que o Mercado Pago aprovar a cobrança.",
     ],
-    link: "Assine o plano ou confira o cartão",
+    link: "Confira a assinatura",
   }),
 };
 

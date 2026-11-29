@@ -68,7 +68,8 @@ export const subscriptionCharge = pgTable(
   (t) => [index("subscription_charge_tenant_charged_at_idx").on(t.tenantId, t.chargedAt)],
 );
 
-export const billingWarningKinds = ["trial_ending", "charge_failed", "suspended"] as const;
+// In the order the sweep sends them.
+export const billingWarningKinds = ["charge_failed", "suspended", "trial_ending"] as const;
 
 // One billing warning email to one owner of a Tenant about one event, so each
 // is sent at most once. Written only by `modules/billing/warnings.ts`.
@@ -86,7 +87,7 @@ export const billingWarning = pgTable(
     // The owner. No foreign key, so writing one never waits for the User row.
     userId: text("user_id").notNull(),
     firstTriedAt: timestamp("first_tried_at", { withTimezone: true }).notNull(),
-    // While it is in the future, one run is sending the email.
+    // While it is in the future, no other run sends the email.
     leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     ...timestamps(),

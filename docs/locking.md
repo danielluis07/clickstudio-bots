@@ -215,7 +215,10 @@ A warning email (`modules/billing/warnings.ts`) is claimed with one `INSERT ...
 ON CONFLICT DO UPDATE` outside any transaction, before the mailer call, and
 marked sent with one `UPDATE` after it. The claim's foreign key takes
 `for key share` on the Tenant row (rank 2), and a conflict locks that one
-`billing_warning` row (rank 4). Each statement holds nothing else and ends at
+`billing_warning` row (rank 4). Of two first claims at once, the second waits on
+the unique key for the first statement and then skips it; no lower lock
+serialises them, and none is needed, since neither holds anything the other
+waits for. Each statement holds nothing else and ends at
 once. The row has no foreign key to the User.
 Tenant deletion cascades into `subscription`, `subscription_charge` and
 `billing_warning` under the Tenant row it already holds `for update`.
@@ -287,7 +290,8 @@ Model, the Meta Graph API, the mailer, QStash or the inbox notifier:
   database.
 
 A lease may span external calls. The expiry bounds it, and an expired holder's
-token no longer matches, so its later writes change nothing.
+token no longer matches, so its later writes change nothing. The billing
+warning lease is the one without a token (see its row above).
 
 The application's database role bounds the rest ([Database roles](../README.md#database-roles)):
 a statement that waits more than 5s for a lock fails (`lock_timeout`), and a
