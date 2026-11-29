@@ -124,10 +124,18 @@ without a valid `Upstash-Signature` for that exact URL and body (401) and payloa
 other than an id (400). Processing resolves the Tenant only from the Channel
 whose phone-number-id the event names. A text message becomes the Contact (unique
 per Tenant and phone), their Conversation on that Channel, and the message
-(unique per wamid). Events for an unknown phone-number-id are marked `ignored`
-(`unknown_channel`) and create nothing. So are events not handled yet
-(`unsupported_event`: caption edits, app reactions, group messages;
-see #61). Processing is idempotent, so QStash retries and duplicate jobs are
+(unique per wamid). An event the platform does not handle settles as
+`ignored` with a reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `unknown_channel` | No Channel has the event's phone-number-id, or the WABA id of an `account_update`. |
+| `known_event` | Ignored on purpose: a reaction or removed reaction, a caption edit, a group message (or its edit or revoke), a group's history thread, the media of an imported message, or an `account_update` that changes nothing. |
+| `unsupported_event` | The platform does not understand it, for example a message without `from` or an echo without `to`. If it carries a message or an echo, it [alerts](inbox-operations.md#unreadable-events) (#277). |
+| `contact_deleted` | Its Contact was deleted before it was processed. |
+
+A `contacts` entry without a `wa_id` or a name only costs the profile name; its message is
+filed. Processing is idempotent, so QStash retries and duplicate jobs are
 safe. A job that keeps failing goes to QStash's dead-letter queue; inspecting
 and replaying those uses the [internal recovery view](inbox-operations.md).
 
@@ -220,7 +228,9 @@ never overwrites the dashboard name.
 
 Groups are outside the product. Meta leaves them out of history; messages that
 name a `group_id`, live or in history, and history threads not keyed by a
-Contact's wa_id are ignored.
+Contact's wa_id are ignored. A live one, its edit or revoke, or a thread keyed
+by a group (`…@g.us`) settles as `known_event`; a thread keyed by anything else,
+as `unsupported_event`.
 
 ### Channel health
 

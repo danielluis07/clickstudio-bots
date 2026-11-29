@@ -16,6 +16,8 @@ import {
   recordMessageStatus,
 } from "@/modules/conversations";
 import {
+  carriesMessage,
+  isIgnoredOnPurpose,
   readAccountUpdate,
   readAppContact,
   readHistory,
@@ -30,7 +32,7 @@ import type { JobQueue } from "@/modules/webhook-inbox/job-queue";
 import { createInboxRepository } from "@/modules/webhook-inbox/repository";
 import { isValidDeliverySignature } from "@/modules/webhook-inbox/signature";
 import { isPlatformAdmin } from "@/modules/identity";
-import { annotateError, classifyError, logError } from "@/platform/diagnostics";
+import { annotateError, classifyError, logError, reportDiagnostic } from "@/platform/diagnostics";
 import type { InboxDiagnostics } from "@/modules/webhook-inbox/diagnostics";
 import type { Clock } from "@/platform/clock";
 import { sweepIntervalMs } from "@/platform/qstash";
@@ -87,8 +89,8 @@ export const createWebhookInbox = ({
   };
 
   // Records what the event carries under the route's Tenant; "known_event"
-  // when Meta documents it but it changes nothing, and null when it carries
-  // nothing the platform handles yet.
+  // when the platform knows it and it changes nothing, and null when it
+  // carries nothing the platform understands.
   const recordEvent = async (
     route: ChannelRoute,
     payload: unknown,
@@ -141,7 +143,7 @@ export const createWebhookInbox = ({
       await recordAccountUpdate(db, route, accountUpdate, clock.now());
       return {};
     }
-    return null;
+    return isIgnoredOnPurpose(payload) ? "known_event" : null;
   };
 
   // Events about a whole WABA, such as `account_update`, carry no phone
@@ -174,10 +176,20 @@ export const createWebhookInbox = ({
       const alerts: AlertPing[] = [];
       const recorded = route && (await recordEvent(route, event.payload, event.receivedAt, alerts));
       if (!recorded || recorded === "known_event") {
-        await repository.settle(inboxEventId, clock.now(), {
+        const ignoredReason = recorded || (route ? "unsupported_event" : "unknown_channel");
+        const settled = await repository.settle(inboxEventId, clock.now(), {
           status: "ignored",
-          ignoredReason: recorded || (route ? "unsupported_event" : "unknown_channel"),
+          ignoredReason,
         });
+        // Only the job that settled it reports it, so no redelivery, duplicate
+        // job or replay repeats it (#277). Reporting never fails the event.
+        if (settled && ignoredReason === "unsupported_event" && carriesMessage(event.payload))
+          await reportDiagnostic(diagnostics, {
+            kind: "inbox_event_unreadable",
+            tenantId,
+            inboxEventId,
+            operation: event.field,
+          });
         return { ok: true as const, status: "ignored" as const };
       }
       conversationId = recorded.conversationId ?? undefined;
