@@ -1001,21 +1001,21 @@ describe("Events the platform does not file", () => {
   let alerts: Diagnostic[];
   let logs: Diagnostic[];
 
-  beforeEach(() => {
-    alerts = [];
-    logs = [];
-    inbox = createWebhookInbox({
+  const createInbox = (alert: (entry: Diagnostic) => Promise<void>) =>
+    createWebhookInbox({
       db,
       clock,
       queue,
       notifier,
       appSecret: metaAppSecret,
-      diagnostics: {
-        log: (entry) => logs.push(entry),
-        alert: async (entry) => {
-          alerts.push(entry);
-        },
-      },
+      diagnostics: { log: (entry) => logs.push(entry), alert },
+    });
+
+  beforeEach(() => {
+    alerts = [];
+    logs = [];
+    inbox = createInbox(async (entry) => {
+      alerts.push(entry);
     });
   });
 
@@ -1049,6 +1049,7 @@ describe("Events the platform does not file", () => {
     );
   const metadata = { display_phone_number: "5511999990000", phone_number_id: "300" };
   const reaction = { type: "reaction", text: undefined, reaction: { message_id: "wamid.OUT" } };
+  const textEdit = { type: "text", text: { body: "Editado" } };
   const captionEdit = { type: "image", image: { caption: "Nova legenda", id: "media" } };
 
   // Every event of one delivery is processed; returns how each settled.
@@ -1077,6 +1078,16 @@ describe("Events the platform does not file", () => {
     ["a group message", inboundText({ group_id: "120363000000000001" })],
     ["a group message without a sender", inboundText({ group_id: "1203", from: undefined })],
     ["an echo to a group", echoText({ group_id: "1203", to: undefined })],
+    ["an edit in a group", edit("contact", textEdit, { group_id: "1203" })],
+    ["an edit in a group from the app", edit("app", textEdit, { group_id: "1203" })],
+    [
+      "a revoke in a group",
+      withItem(
+        referencingChange({ phoneNumberId: "300", wamid: "wamid.REVOKE", type: "revoke" }),
+        "messages",
+        { group_id: "1203" },
+      ),
+    ],
     ["a caption edit", edit("contact", captionEdit)],
     ["a caption edit without a sender", edit("contact", captionEdit, { from: undefined })],
     ["a caption edit from the app", edit("app", captionEdit)],
@@ -1084,11 +1095,16 @@ describe("Events the platform does not file", () => {
       "a history thread that is not a Contact's",
       historyChange({ phoneNumberId: "300", threads: [{ id: "1203@g.us", messages: [] }] }),
     ],
+    [
+      "the media of an imported message",
+      { field: "history", value: { metadata, messages: [{ id: "w", type: "image" }] } },
+    ],
   ])("%s is known, and raises no alert", async (_name, change) => {
     expect(await deliver(metaDelivery(change))).toMatchObject([
       { status: "ignored", ignoredReason: "known_event" },
     ]);
     expect(await conversationsOf(tenantA)).toEqual([]);
+    expect(await db.$count(messageChange)).toBe(0);
     expect(alerts).toEqual([]);
   });
 
@@ -1096,11 +1112,7 @@ describe("Events the platform does not file", () => {
     ["a message without a sender", "messages", inboundText({ from: undefined })],
     ["a text without a body", "messages", inboundText({ text: undefined })],
     ["an echo without a recipient", "smb_message_echoes", echoText({ to: undefined })],
-    [
-      "an edit without a sender",
-      "messages",
-      edit("contact", { type: "text", text: { body: "Editado" } }, { from: undefined }),
-    ],
+    ["an edit without a sender", "messages", edit("contact", textEdit, { from: undefined })],
   ])("%s is unsupported and alerts without its content", async (_name, field, change) => {
     const [settled] = await deliver(metaDelivery(change));
     expect(settled).toMatchObject({ status: "ignored", ignoredReason: "unsupported_event" });
@@ -1132,18 +1144,8 @@ describe("Events the platform does not file", () => {
   });
 
   test("an alert Sentry does not receive still settles the event", async () => {
-    inbox = createWebhookInbox({
-      db,
-      clock,
-      queue,
-      notifier,
-      appSecret: metaAppSecret,
-      diagnostics: {
-        log: (entry) => logs.push(entry),
-        alert: async () => {
-          throw new Error("Diagnostic delivery failed");
-        },
-      },
+    inbox = createInbox(async () => {
+      throw new Error("Diagnostic delivery failed");
     });
     expect(await deliver(metaDelivery(inboundText({ from: undefined })))).toMatchObject([
       { status: "ignored", ignoredReason: "unsupported_event" },
@@ -1157,7 +1159,6 @@ describe("Events the platform does not file", () => {
     ["a status", statusChange({ phoneNumberId: "300", wamid: "w", status: "new" as "sent" })],
     ["errors alone", { field: "messages", value: { metadata, errors: [{ code: 131000 }] } }],
     ["history", { field: "history", value: { metadata, history: [{}] } }],
-    ["history media", { field: "history", value: { metadata, messages: [{ id: "w" }] } }],
     ["contact sync", contactSyncChange({ phoneNumberId: "300", contacts: [{ phone: "?" }] })],
     ["an account update", { field: "account_update", value: { metadata, event: "NEW" } }],
   ])("%s the platform does not understand raises no alert", async (_name, change) => {
@@ -1176,9 +1177,13 @@ describe("Events the platform does not file", () => {
     expect(alerts).toEqual([]);
   });
 
-  test("a message whose contacts entry has no wa_id is filed without a profile name", async () => {
+  test.each([
+    ["has no wa_id", [{ profile: { name: "Maria Teste" } }]],
+    ["has no profile", [{ wa_id: "5511988887777" }]],
+    ["has a profile without a name", [{ wa_id: "5511988887777", profile: { username: "m" } }]],
+    ["is null", [null]],
+  ])("a message whose contacts entry %s is filed without a name", async (_name, contacts) => {
     const change = textMessageChange({ phoneNumberId: "300", wamid: "wamid.A1", body: "Olá!" });
-    const contacts = [{ profile: { name: "Maria Teste" } }];
     expect(
       await deliver(metaDelivery({ ...change, value: { ...change.value, contacts } })),
     ).toMatchObject([{ status: "processed", ignoredReason: null }]);

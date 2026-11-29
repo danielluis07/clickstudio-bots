@@ -40,9 +40,9 @@ application deployment; no production latency benchmark is implied by this
 choice. A Sentry delivery failure never changes a route's answer: the record is
 already in the log, and a `diagnostic_delivery_failed` line follows it.
 
-Each server instance sends at most 10 Sentry events per kind per minute
-(`alertLimit` in `platform/sentry.ts`). A burst of one failure would otherwise
-cost quota and add up to two seconds of delivery to every failing request.
+Each server instance sends at most 10 Sentry events per kind, and for a
+condition per Tenant, per minute (`alertLimit` in `platform/sentry.ts`). A burst
+of one failure would otherwise cost quota and add up to two seconds of delivery to every failing request.
 Past the limit each record is still logged, and the window's first events
 have already opened or reopened the issue. A dead letter past the limit is
 acknowledged with its log line only.
@@ -118,8 +118,8 @@ understand, settles as `ignored` with `unsupported_event` and alerts
 the webhook field as `operation`, and nothing else. It is sent once, by the job
 that settles the event: a redelivery, a duplicate job or a replay does not repeat
 it. If Sentry does not receive it, the event stays settled and the log keeps its
-line. Events ignored on purpose
-([`known_event`](whatsapp-setup.md#webhook-inbox)), delivery statuses, history,
+line. A server that stops between settling and alerting leaves neither. Events
+ignored on purpose ([`known_event`](whatsapp-setup.md#webhook-inbox)), delivery statuses, history,
 contact sync and `account_update` never raise it.
 
 When it alerts:
@@ -139,7 +139,7 @@ When it alerts:
    from inbox_event where id = '<inbox event id>';
    ```
 
-   A message without `from`, or an echo without `to`, is probably about a person
+   A message without `from`, or an echo without `to`, is probably about a Contact
    whose phone number WhatsApp hides
    ([#290](https://github.com/danielluis07/clickstudio-bots/issues/290)). Any other
    shape is a change in Meta's webhook: compare it with

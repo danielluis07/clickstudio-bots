@@ -351,7 +351,7 @@ export const logError = (
 // Records a diagnostic and sends it to Sentry. It never throws: a boundary
 // still answers its caller when Sentry is down, and the record is already in
 // the log before delivery is attempted.
-export const sendAlert = async (diagnostics: Diagnostics | undefined, entry: Diagnostic) => {
+export const reportDiagnostic = async (diagnostics: Diagnostics | undefined, entry: Diagnostic) => {
   if (!diagnostics) return writeDiagnostic(entry);
   try {
     await diagnostics.alert(entry);
@@ -371,4 +371,4 @@ export const reportError = async (
   kind: DiagnosticKind,
   error: unknown,
   context: Omit<Diagnostic, "kind"> = {},
-) => sendAlert(diagnostics, errorEntry(kind, error, context));
+) => reportDiagnostic(diagnostics, errorEntry(kind, error, context));

@@ -44,10 +44,17 @@ const diagnosticOf = (event: ErrorEvent) => {
     : event.tags;
 };
 
-const fingerprintOf = (diagnostic: Diagnostic) =>
+// The Sentry issue a condition belongs to; null for a thrown error, which
+// keeps Sentry's own grouping.
+const conditionIssue = (diagnostic: Diagnostic) =>
   (conditionKinds as readonly string[]).includes(diagnostic.kind)
-    ? { fingerprint: [diagnostic.kind, diagnostic.tenantId ?? "all"] }
-    : {};
+    ? [diagnostic.kind, diagnostic.tenantId ?? "all"]
+    : null;
+
+const fingerprintOf = (diagnostic: Diagnostic) => {
+  const fingerprint = conditionIssue(diagnostic);
+  return fingerprint ? { fingerprint } : {};
+};
 
 // Rebuilt from the scrubbed Diagnostic alone: nothing the SDK collected on its
 // own (request, user, breadcrumbs, frame variables or context lines) survives.
@@ -80,10 +87,10 @@ export const scrubSentryEvent = (event: ErrorEvent): ErrorEvent => {
   };
 };
 
-// Sentry events per kind per window, per server instance. A burst of one
-// failure would cost quota and add up to two seconds of delivery to every
-// failing request. Past the limit each record is still logged; the first
-// events already opened the issue.
+// Sentry events per kind (and Tenant, for a condition) per window, per server
+// instance. A burst of one failure would cost quota and add up to two seconds
+// of delivery to every failing request. Past the limit each record is still
+// logged; the first events already opened the issue.
 export const alertLimit = { events: 10, windowMs: 60_000 };
 
 export const createDiagnostics = ({
@@ -100,13 +107,15 @@ export const createDiagnostics = ({
   now?: () => number;
 } = {}): Diagnostics => {
   if (dsn && !isUsSentryDsn(dsn)) throw new Error("Sentry requires a US project DSN");
-  const windows = new Map<Diagnostic["kind"], { start: number; events: number }>();
-  // Whether this kind may send one more event in its current window.
-  const admit = (kind: Diagnostic["kind"]) => {
+  const windows = new Map<string, { start: number; events: number }>();
+  // Whether this diagnostic may send one more event in its current window. A
+  // condition is counted per issue, so one Tenant's never hides another's.
+  const admit = (diagnostic: Diagnostic) => {
+    const key = conditionIssue(diagnostic)?.join(":") ?? diagnostic.kind;
     const at = now();
-    const window = windows.get(kind);
+    const window = windows.get(key);
     if (!window || at - window.start >= limit.windowMs) {
-      windows.set(kind, { start: at, events: 1 });
+      windows.set(key, { start: at, events: 1 });
       return true;
     }
     if (window.events >= limit.events) return false;
@@ -172,7 +181,7 @@ export const createDiagnostics = ({
     async alert(entry: Diagnostic) {
       const clean = scrubDiagnostic(entry);
       writeLog(clean);
-      if (!client || !admit(clean.kind)) return;
+      if (!client || !admit(clean)) return;
       // Concurrent/retried callbacks use one Sentry event identity.
       const eventId = (
         clean.kind === "inbox_dead_letter" && clean.inboxEventId ? clean.inboxEventId : randomUUID()

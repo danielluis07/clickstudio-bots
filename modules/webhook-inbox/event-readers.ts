@@ -30,15 +30,18 @@ const recipientIdSchema = z
 const inboundMessageEventSchema = z.object({
   field: z.literal("messages"),
   value: z.object({
+    // Only the profile name comes from here, so an entry of another shape
+    // costs that name and never the message. Meta leaves the wa_id out for
+    // some Contacts with a WhatsApp username.
     contacts: z
       .array(
-        // Meta leaves the wa_id out for some people with a WhatsApp username.
-        z.object({
-          wa_id: z.string().optional(),
-          profile: z.object({ name: z.string() }).optional(),
-        }),
+        z
+          .object({ wa_id: z.string(), profile: z.object({ name: z.string() }) })
+          .nullable()
+          .catch(null),
       )
-      .optional(),
+      .optional()
+      .catch(undefined),
     messages: z.tuple([
       z.looseObject({
         from: waIdSchema,
@@ -78,11 +81,11 @@ export const readInboundMessage = (payload: unknown): InboundMessage | null => {
   const [inbound] = parsed.data.value.messages;
   const content = readContent(inbound);
   if (!content) return null;
-  const sender = parsed.data.value.contacts?.find((candidate) => candidate.wa_id === inbound.from);
+  const sender = parsed.data.value.contacts?.find((candidate) => candidate?.wa_id === inbound.from);
   return {
     wamid: inbound.id,
     from: inbound.from,
-    profileName: sender?.profile?.name ?? null,
+    profileName: sender?.profile.name ?? null,
     ...content,
     sentAt: inbound.timestamp,
   };
@@ -145,7 +148,7 @@ export const readMessageEcho = (payload: unknown): MessageEcho | null => {
   return content && { wamid: echo.id, to: echo.to, ...content, sentAt: echo.timestamp };
 };
 
-const changeEnvelope = { id: z.string().min(1), timestamp: timestampSchema };
+const changeEnvelope = { id: z.string().min(1), timestamp: timestampSchema, ...notInGroup };
 
 const changeSchema = z.discriminatedUnion("type", [
   z.object({
@@ -348,11 +351,16 @@ const ignoredEventSchema = z.discriminatedUnion("field", [
   }),
   z.object({
     field: z.literal("history"),
-    value: z.object({
-      history: z.tuple([
-        z.object({ threads: z.tuple([z.object({ id: z.string().endsWith("@g.us") })]) }),
-      ]),
-    }),
+    // A group's thread, or the media of an imported message: it arrives
+    // apart from its thread, and only texts are imported.
+    value: z.union([
+      z.object({
+        history: z.tuple([
+          z.object({ threads: z.tuple([z.object({ id: z.string().endsWith("@g.us") })]) }),
+        ]),
+      }),
+      z.object({ messages: z.array(z.unknown()).min(1) }),
+    ]),
   }),
 ]);
 
@@ -361,7 +369,7 @@ const ignoredEventSchema = z.discriminatedUnion("field", [
 export const isIgnoredOnPurpose = (payload: unknown) =>
   ignoredEventSchema.safeParse(payload).success;
 
-const messageItemSchema = z.discriminatedUnion("field", [
+const messageCarryingEventSchema = z.discriminatedUnion("field", [
   z.object({
     field: z.literal("messages"),
     value: z.object({ messages: z.array(z.unknown()).min(1) }),
@@ -374,7 +382,8 @@ const messageItemSchema = z.discriminatedUnion("field", [
 
 // Whether the event carries something a Contact or the app sent, so that not
 // understanding it may lose a message or a Handoff.
-export const carriesMessage = (payload: unknown) => messageItemSchema.safeParse(payload).success;
+export const carriesMessage = (payload: unknown) =>
+  messageCarryingEventSchema.safeParse(payload).success;
 
 // The WABA an event names: Meta's entry id, kept on every split event.
 export const readWabaId = (payload: unknown) => {
