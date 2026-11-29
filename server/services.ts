@@ -89,6 +89,7 @@ export const billing = createBilling({
   ...base,
   enabled: env.BILLING_ENABLED,
   subscriptions: mercadoPago ? { gateway: mercadoPago, appUrl: env.APP_URL } : null,
+  warnings: { mailer, appUrl: env.APP_URL },
 });
 
 // Unconfigured, it refuses notifications, so Mercado Pago keeps retrying them.
@@ -280,6 +281,9 @@ export const sweepRoute = createSweepRoute({
       name: "return-quiet-handoffs",
       run: () => returnQuietHandoffs({ ...base, notifier }),
     },
+    // After the recovery tasks: a slow mailer can use the time left, and an
+    // unsent warning waits for the next run.
+    { name: "send-billing-warnings", run: () => billing.sendWarnings() },
     // Last, so the daily cron's watchdog sees when a run reached its end.
     { name: "record-sweep-run", run: () => recordSweepRun(base) },
   ],

@@ -10,6 +10,7 @@ import {
   paysForPlan,
   type SubscriptionsConfig,
 } from "@/modules/billing/subscriptions";
+import { createWarnings, type WarningsConfig } from "@/modules/billing/warnings";
 
 export const trialDays = 30;
 const dayMs = 24 * 60 * 60 * 1000;
@@ -19,28 +20,39 @@ const trialWarningDays = 7;
 
 // Billing behind its per-environment switch (ADR 0012). While `enabled` is
 // false no Trial counts down and no Tenant is Suspended. `subscriptions` is
-// Mercado Pago, or null where it isn't configured.
+// Mercado Pago, or null where it isn't configured. `warnings` is where owners'
+// warning emails go, or null to send none.
 export const createBilling = ({
   db,
   clock,
   enabled,
   subscriptions = null,
+  warnings = null,
 }: {
   db: Database;
   clock: Clock;
   enabled: boolean;
   subscriptions?: SubscriptionsConfig | null;
+  warnings?: WarningsConfig | null;
 }) => {
   const trialEndFrom = (start: Date) => new Date(start.getTime() + trialMs);
+  const { sendWarnings, sendChargeFailed } = createWarnings({
+    db,
+    clock,
+    enabled,
+    config: warnings,
+  });
   const { reconcile, ...subscriptionActions } = createSubscriptions({
     db,
     clock,
     enabled,
     config: subscriptions,
+    onRefusedCharge: sendChargeFailed,
   });
 
   return {
     ...subscriptionActions,
+    sendWarnings,
 
     // A new Tenant's Trial end: 30 days from its creation while billing is
     // on, none while it is off (the launch action sets it later).

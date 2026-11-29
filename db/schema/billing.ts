@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization } from "@/db/schema/tenancy";
 import { id, timestamps } from "@/db/columns";
 
@@ -66,4 +66,30 @@ export const subscriptionCharge = pgTable(
     ...timestamps(),
   },
   (t) => [index("subscription_charge_tenant_charged_at_idx").on(t.tenantId, t.chargedAt)],
+);
+
+export const billingWarningKinds = ["trial_ending", "charge_failed", "suspended"] as const;
+
+// One billing warning email to one owner of a Tenant about one event, so each
+// is sent at most once. Written only by `modules/billing/warnings.ts`.
+export const billingWarning = pgTable(
+  "billing_warning",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: billingWarningKinds }).notNull(),
+    // The instant that identifies the event: the Trial end, the Grace
+    // period's end, or when the Tenant was Suspended.
+    eventAt: timestamp("event_at", { withTimezone: true }).notNull(),
+    // The owner. No foreign key, so writing one never waits for the User row.
+    userId: text("user_id").notNull(),
+    firstTriedAt: timestamp("first_tried_at", { withTimezone: true }).notNull(),
+    // While it is in the future, one run is sending the email.
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [uniqueIndex("billing_warning_event_unique").on(t.tenantId, t.kind, t.eventAt, t.userId)],
 );

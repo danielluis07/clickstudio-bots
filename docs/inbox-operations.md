@@ -358,6 +358,9 @@ the alerts matter most then. Each run:
    either side for 24 hours, a whole service window. They stay on the waiting
    list, and their backlog is settled as after **Devolver ao Bot**. See
    [Resuming](handoff.md#resuming).
+   Then (`send-billing-warnings`) emails owners whose Trial is ending, charge
+   failed or Bot was Suspended, up to 50 emails. See
+   [Warnings](billing.md#warnings).
 
 The first two alerts repeat on every sweep while the condition holds; Sentry
 groups them into one issue per kind (and Tenant), so its issue alert fires once.
