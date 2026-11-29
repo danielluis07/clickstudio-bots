@@ -37,6 +37,8 @@ import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
 import {
   createConversationRepository,
   createHandoffControls,
+  hasUnansweredContactMessages,
+  recordInboundMessage,
   recordInboundTextMessage,
 } from "@/modules/conversations";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
@@ -409,6 +411,34 @@ test("a voice note arriving during generation blocks the pending Bot reply", asy
     handoffReason: "no_answer",
   });
   expect(sender.sent).toHaveLength(0);
+});
+
+test("a turn whose only unanswered message is media without a caption is consumed without the Model", async () => {
+  const { route, scope, clock, activation, conversationId, model, sender, worker } = await setup();
+  await activation.activate(scope);
+  model.script({ text: "O corte custa R$ 80." });
+  await worker.run(conversationId);
+  clock.advance(1000);
+  await recordInboundMessage(db, route, {
+    wamid: "wamid.AUDIO1",
+    from: "5511999990001",
+    profileName: "Ana",
+    type: "audio",
+    text: null,
+    sentAt: clock.now(),
+  });
+  // The audio handed off; with the Bot back in charge it is still unanswered.
+  await db
+    .update(conversation)
+    .set({ owner: "bot", handoffReason: null, waiting: false })
+    .where(eq(conversation.id, conversationId));
+  const requests = model.requests.length;
+
+  expect(await worker.run(conversationId)).toBe("skipped");
+
+  expect(model.requests).toHaveLength(requests);
+  expect(sender.sent).toHaveLength(1);
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(false);
 });
 
 test("retrying media after a failed inbox event preserves a Member's return to the Bot", async () => {

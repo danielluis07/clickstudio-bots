@@ -3,13 +3,19 @@ import type { ContextMessage, ContextWindow } from "@/modules/bot/repository";
 import type { BotTurnMessage, BotTurnSnapshot } from "@/modules/conversations";
 import { daysBefore } from "@/platform/time";
 
+const attachmentLabel = ({ type }: BotTurnMessage) =>
+  type === "unsupported" ? "Unsupported attachment" : `Unsupported ${type} attachment`;
+
 // A caption is text context, never evidence of what an attachment contains.
+// Empty when the message has no text, or only whitespace.
 const messageText = (row: BotTurnMessage) => {
-  if (!row.text) return "";
-  return row.type === "text"
-    ? row.text
-    : `[Unsupported ${row.type} attachment; caption only]\n${row.text}`;
+  if (!row.text?.trim()) return "";
+  return row.type === "text" ? row.text : `[${attachmentLabel(row)}; caption only]\n${row.text}`;
 };
+
+// In the replay, media without a caption still shows that something was sent.
+const replayedText = (row: BotTurnMessage) =>
+  messageText(row) || (row.type === "text" ? "" : `[${attachmentLabel(row)}; no caption]`);
 
 // What a live Bot turn replays, ending with the Contact's unanswered messages
 // as one Contact message, or null when none of them has text to answer.
@@ -28,18 +34,19 @@ export const liveTurnContext = (
   const currentIds = new Set(snapshot.current.map(({ id }) => id));
   // A Contact may write while the previous reply is being generated. Its
   // unanswered text follows that reply logically, even if sentAt is earlier.
-  const replay = snapshot.history.filter((row) => !currentIds.has(row.id) && !row.revokedAt);
+  const replay = snapshot.history
+    .filter((row) => !currentIds.has(row.id) && !row.revokedAt)
+    .map((row): ContextMessage => ({
+      author: row.origin === "contact" ? "contact" : row.origin === "bot" ? "bot" : "member",
+      text: replayedText(row),
+      sentAt: row.sentAt,
+    }))
+    // The provider refuses an empty message, which would fail the whole turn.
+    .filter(({ text }) => text);
   const turnAt = new Date(
     Math.max(now.getTime(), ...snapshot.history.map((row) => row.sentAt.getTime())),
   );
-  return [
-    ...replay.map((row): ContextMessage => ({
-      author: row.origin === "contact" ? "contact" : row.origin === "bot" ? "bot" : "member",
-      text: messageText(row),
-      sentAt: row.sentAt,
-    })),
-    { author: "contact", text: currentText, sentAt: turnAt },
-  ];
+  return [...replay, { author: "contact", text: currentText, sentAt: turnAt }];
 };
 
 // How much of the Conversation a turn replays. Both caps bound cost; the

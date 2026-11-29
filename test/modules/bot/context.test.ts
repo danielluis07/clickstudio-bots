@@ -71,3 +71,59 @@ test("revoked messages are left out, and nothing is left to answer without text"
     ),
   ).toEqual(["Oi"]);
 });
+
+test("earlier media without a caption replays as a placeholder, with its author", () => {
+  const answer = row("E o preço?", 6);
+  const history = [
+    row("Oi", 1),
+    row("Áudio", 2, { type: "audio", text: null }),
+    row("Foto", 3, { type: "image", text: " " }),
+    row("Foto da equipe", 4, {
+      type: "image",
+      text: null,
+      direction: "outbound",
+      origin: "app",
+    }),
+    row("Local", 5, { type: "unsupported", text: null }),
+    answer,
+  ];
+  expect(
+    liveTurnContext({ current: [answer], history }, at(7))?.map(({ author, text }) => [
+      author,
+      text,
+    ]),
+  ).toEqual([
+    ["contact", "Oi"],
+    ["contact", "[Unsupported audio attachment; no caption]"],
+    ["contact", "[Unsupported image attachment; no caption]"],
+    ["member", "[Unsupported image attachment; no caption]"],
+    ["contact", "[Unsupported attachment; no caption]"],
+    ["contact", "E o preço?"],
+  ]);
+});
+
+test("an earlier message with no text is left out, as is revoked media", () => {
+  const answer = row("Oi", 5);
+  const history = [
+    row("Vazia", 1, { text: "" }),
+    row("Em branco", 2, { text: " \n" }),
+    row("Resposta em branco", 3, { text: " ", direction: "outbound", origin: "dashboard" }),
+    row("Áudio apagado", 4, { type: "audio", text: null, revokedAt: at(4) }),
+    answer,
+  ];
+  expect(liveTurnContext({ current: [answer], history }, at(6))?.map(({ text }) => text)).toEqual([
+    "Oi",
+  ]);
+});
+
+test("unanswered media without a caption adds nothing to the burst it came with", () => {
+  const current = [row("Áudio", 1, { type: "audio", text: null }), row("Quanto custa?", 2)];
+  expect(liveTurnContext({ current, history: current }, at(3))?.map(({ text }) => text)).toEqual([
+    "Quanto custa?",
+  ]);
+});
+
+test("a blank unanswered message leaves nothing to answer", () => {
+  const current = [row("Em branco", 1, { text: " \n" })];
+  expect(liveTurnContext({ current, history: current }, at(2))).toBe(null);
+});

@@ -158,7 +158,8 @@ export const createBotCore = ({
         usage.toolRoundTrips += 1;
         messages = [
           ...messages,
-          { role: "assistant", text: response.text, toolCalls: response.toolCalls },
+          // Trimmed: the provider refuses a text of whitespace alone.
+          { role: "assistant", text: response.text.trim(), toolCalls: response.toolCalls },
           { role: "tool", results },
         ];
       };

@@ -492,6 +492,16 @@ describe("tool call validation", () => {
     });
   });
 
+  test("a refused call written beside whitespace alone is still retried", async () => {
+    model.script(
+      { text: "\n\n", toolCalls: [handoffCall("talvez")] },
+      { text: "O corte custa R$ 80." },
+    );
+
+    expect(await core().respond(turn)).toEqual({ kind: "answer", reply: "O corte custa R$ 80." });
+    expect(model.requests[1]!.messages[1]).toMatchObject({ role: "assistant", text: "" });
+  });
+
   test("a second invalid call hands off without a third request", async () => {
     model.script(
       { toolCalls: [{ id: "call-1", name: "handoff", input: "not json" }] },
