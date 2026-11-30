@@ -38,6 +38,10 @@ export const isGraphApiOrigin = (value: string) => {
   }
 };
 
+// How long one Graph API call may take, its body included. A send makes one
+// call. Part of a Bot turn's worst case (#305).
+export const metaTimeoutMs = 15_000;
+
 type Options = {
   appId: string;
   appSecret: string;
@@ -131,7 +135,7 @@ export const createWhatsAppAdapter = (options: Options) => {
         ...init,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(metaTimeoutMs),
       });
     } catch (error) {
       // The cause's class (TimeoutError, TypeError) is recorded, not its message.

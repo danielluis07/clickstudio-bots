@@ -8,7 +8,7 @@ import { CredentialRejectedError } from "@/platform/whatsapp-credentials";
 
 // Waits before resending a reply Meta refused, within the turn's lease and
 // its job's time limit. A send that fails after the last one hands off.
-const sendRetryDelaysMs = [1_000, 3_000];
+export const sendRetryDelaysMs = [1_000, 3_000];
 
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

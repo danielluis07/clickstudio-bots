@@ -4,6 +4,7 @@ import { channel, conversation, message } from "@/db/schema";
 import { resolveChannelPhoneNumber, type ChannelRoute } from "@/modules/channels";
 import { unansweredContactMessages } from "@/modules/conversations/handoff";
 
+// Longer than the Bot job's `maxDuration`, so a turn never outlives its lease.
 export const botLeaseMs = 120_000;
 
 // Only verified jobs and daily maintenance call this resolver. It derives

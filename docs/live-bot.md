@@ -263,6 +263,35 @@ visible characters. The limit is in `modules/bot/reply-length.ts`.
 shows whether `maxOutputTokens` fits. `overlong_replies` counts complete ones
 that did not fit in a WhatsApp message.
 
+## Time limits
+
+Issue: [#305](https://github.com/danielluis07/clickstudio-bots/issues/305).
+
+A job stopped after reserving its reply leaves it pending until the
+[sweep](inbox-operations.md#the-sweep) fails it and hands off, up to 30 minutes
+later, even if Meta delivered it. So the job's `maxDuration` exceeds the slowest
+turn's Model and Meta time, and stays below the Bot lease, so no turn outlives
+its lease:
+
+| Part | Limit | Total |
+| --- | --- | --- |
+| Model calls: the answer, one correction, one continuation after a capture | 3 (`modelCallsPerTurn`) × 10 s (`modelTimeoutMs`) | 30 s |
+| Sends to Meta: the first and two retries | 3 × 15 s (`metaTimeoutMs`) | 45 s |
+| Waits between sends | 1 s + 3 s (`sendRetryDelaysMs`) | 4 s |
+| **Worst case** | | **79 s** |
+| `maxDuration`, `app/api/jobs/run-bot-turn/route.ts` | | **110 s** |
+| `botLeaseMs` | | **120 s** |
+
+The 31 s left are for what the worst case does not count: database queries,
+inbox notifications, the follow-up job and the allowance warning email (up to
+15 s). They are headroom, not a bound: queries and notifications have no total
+limit. `test/modules/bot/turn-time.test.ts` derives the worst case from these
+constants and fails if they stop fitting.
+
+With [Fluid compute](adr/0003-node-postgres-global-pool-on-neon.md), Vercel
+allows [300 s on Hobby and more on Pro](https://vercel.com/docs/functions/limitations).
+Check the plan's limit before turning Fluid compute off.
+
 ## Turn records
 
 Issue: [#137](https://github.com/danielluis07/clickstudio-bots/issues/137).
@@ -312,6 +341,7 @@ Tenant's **Bot indisponível** Handoffs.
 
 ```powershell
 bun test test/modules/bot/live.test.ts test/modules/bot/reply-gate.test.ts
+bun test test/modules/bot/turn-time.test.ts
 bun test test/modules/bot/activation.test.ts test/server/bot-jobs.test.ts
 $env:BOT_TEST_DATABASE_URL = 'postgresql://test_role@localhost:5432/test_database'
 bun run test:postgres
