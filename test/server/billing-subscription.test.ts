@@ -3,6 +3,7 @@ import type { Database } from "@/db/database";
 import { member, organization, user } from "@/db/schema";
 import { createBilling, type Billing } from "@/modules/billing";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import { createMercadoPagoGateway } from "@/platform/mercado-pago";
 import {
   createCancelSubscriptionAction,
   createChangeCardAction,
@@ -298,3 +299,109 @@ test("an unreachable Mercado Pago while cancelling is reported and the owner ask
   });
   expect(diagnostics.alerts.map(({ kind }) => kind)).toEqual(["billing_cancel_failed"]);
 });
+
+// What no record may carry: the access token, the card token, the payer's
+// email and Mercado Pago's message.
+const secrets = ["TEST-123-secret", "0123456789abcdef0123456789abcdef", card.payerEmail, "segredo"];
+const uuidTenant = "019a0871-5e00-7000-8000-000000000001";
+
+// The actions on the real adapter: every create or card change gets this
+// answer.
+const answering = async (respond: () => Response) => {
+  await db.insert(organization).values({ id: uuidTenant, name: "Clínica Sol", slug: "sol" });
+  await db.insert(user).values({ id: "sol", name: "sol", email: "sol@sol.example" });
+  await db.insert(member).values({ organizationId: uuidTenant, userId: "sol", role: "owner" });
+  const scope = (await resolveTenantScope(db, { userId: "sol" }))!;
+  const diagnostics = createTestDiagnostics();
+  const { createSubscription, changeCard } = createMercadoPagoGateway({
+    accessToken: secrets[0],
+    fetch: async () => respond(),
+  });
+  const billingWith = (overrides: Partial<TestSubscriptionGateway>) =>
+    createBilling({
+      db,
+      clock,
+      enabled: true,
+      subscriptions: { gateway: { ...gateway, ...overrides }, appUrl: "https://bots.example.com" },
+      diagnostics,
+    });
+  const requireTenantScope = async () => scope;
+  return {
+    diagnostics,
+    subscribe: () =>
+      createSubscribeAction({
+        billing: billingWith({ createSubscription }),
+        requireTenantScope,
+        diagnostics,
+      })({ ...card, cardToken: secrets[1] }),
+    async changeCard() {
+      await billingWith({}).subscribe(scope, card);
+      return createChangeCardAction({
+        billing: billingWith({ changeCard }),
+        requireTenantScope,
+        diagnostics,
+      })({ ...newCard, cardToken: secrets[1] });
+    },
+  };
+};
+
+const operations = [
+  ["subscribe", "createSubscription", "billing_subscribe_failed"],
+  ["changeCard", "changeCard", "billing_change_card_failed"],
+] as const;
+
+const json = (body: object) => JSON.stringify(body);
+
+for (const [action, operation, failedKind] of operations) {
+  test.each([401, 403, 404, 408, 409, 429, 503])(
+    `${action}: a %d is reported and shown as unreachable`,
+    async (status) => {
+      const { diagnostics, ...actions } = await answering(() =>
+        Response.json({ message: secrets.join(" "), code: "unauthorized_token" }, { status }),
+      );
+      expect(await actions[action]()).toEqual({
+        status: "error",
+        message:
+          "Não foi possível falar com o Mercado Pago agora. Tente de novo em alguns minutos.",
+      });
+      expect(diagnostics.alerts).toMatchObject([
+        { kind: failedKind, providerStatus: status, tenantId: uuidTenant },
+      ]);
+      expect(diagnostics.logs).toEqual([]);
+    },
+  );
+
+  test.each<[string, string, string | undefined]>([
+    ["cause code", json({ error: "bad_request", cause: [{ code: 2006 }] }), "2006"],
+    ["lone cause", json({ cause: { code: "CC_VAL_433", description: "segredo" } }), "CC_VAL_433"],
+    ["code", json({ code: "cc_rejected_other_reason" }), "cc_rejected_other_reason"],
+    ["error", json({ error: "bad_request", cause: null, message: "segredo" }), "bad_request"],
+    ["malformed cause", json({ cause: ["segredo", { code: 2006 }] }), "2006"],
+    ["malformed code", json({ code: "segredo aqui", error: card.payerEmail }), undefined],
+    ["tokens as codes", json({ code: secrets[0], error: secrets[1] }), undefined],
+    ["phone as code", json({ code: 5511988887777 }), undefined],
+    ["not JSON", "<html>segredo</html>", undefined],
+    ["null", "null", undefined],
+    ["empty", "", undefined],
+  ])(`${action}: a refused card is logged, not reported (%s)`, async (_, body, code) => {
+    const { diagnostics, ...actions } = await answering(() => new Response(body, { status: 400 }));
+    expect(await actions[action]()).toEqual({
+      status: "error",
+      message: "O Mercado Pago recusou o cartão. Confira os dados ou use outro cartão.",
+    });
+    expect(diagnostics.alerts).toEqual([]);
+    expect(diagnostics.logs).toEqual([
+      {
+        kind: "billing_card_refused",
+        errorClass: "MercadoPagoRequestError",
+        stack: expect.any(Array),
+        providerStatus: 400,
+        ...(code ? { mercadoPagoCode: code } : {}),
+        operation,
+        tenantId: uuidTenant,
+      },
+    ]);
+    const written = JSON.stringify(diagnostics.logs);
+    for (const secret of secrets) expect(written).not.toContain(secret);
+  });
+}

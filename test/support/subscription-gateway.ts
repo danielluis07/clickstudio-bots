@@ -111,7 +111,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     },
     async createSubscription(subscription) {
       created.push(subscription);
-      if (rejected()) return { ok: false, error: "rejected" };
+      if (rejected()) return { ok: false, error: "rejected", cause: new Error("Refused") };
       const record = {
         id: `preapproval-${created.length}`,
         status: "authorized",
@@ -155,7 +155,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
       return structuredClone(updated);
     },
     async changeCard(id, { cardToken, resume }) {
-      if (rejected()) return { ok: false, error: "rejected" };
+      if (rejected()) return { ok: false, error: "rejected", cause: new Error("Refused") };
       cardChanges.push({ id, cardToken, resume });
       const record = found(subscriptions, id);
       const updated = {
