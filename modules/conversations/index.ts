@@ -80,6 +80,10 @@ export {
   type DashboardReply,
   type ReplyService,
 } from "@/modules/conversations/replies";
+export {
+  failUnansweredReplies,
+  replyAnswerDeadlineMs,
+} from "@/modules/conversations/reply-recovery";
 export { createConversationRepository } from "@/modules/conversations/repository";
 export {
   createConversationStats,

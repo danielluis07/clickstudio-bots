@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { createBotAllowance, createLiveBot, type BotJob } from "@/modules/bot";
+import { failUnansweredReplies } from "@/modules/conversations";
 import { createWebhookInbox } from "@/modules/webhook-inbox";
 import type { Database } from "@/db/database";
 import { createTestClock } from "@/test/support/clock";
@@ -39,6 +40,7 @@ test("the sweep's recovery scans use their partial indexes", async () => {
   });
   await bot.sweep();
   await inbox.requeueStalled();
+  await failUnansweredReplies({ db, clock, notifier });
 
   await queryTestDatabase(db, "set enable_seqscan = off");
   const used = new Set<string>();
@@ -52,6 +54,7 @@ test("the sweep's recovery scans use their partial indexes", async () => {
     expect.arrayContaining([
       "conversation_bot_lease_until_idx",
       "message_pending_bot_reply_created_at_idx",
+      "message_pending_dashboard_reply_sent_at_idx",
       "message_unanswered_contact_sent_at_idx",
       "inbox_event_status_received_at_idx",
     ]),

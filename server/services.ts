@@ -23,6 +23,7 @@ import {
   createMemberAlertPreferences,
   createMemberAlerts,
   createReplyService,
+  failUnansweredReplies,
   pruneAlerts,
   pruneEarlyMessageStatuses,
   returnQuietHandoffs,
@@ -289,6 +290,10 @@ export const sweepRoute = createSweepRoute({
       { name: "requeue-inbox-events", run: async () => webhookInbox?.requeueStalled() },
       { name: "retry-failed-inbox-events", run: async () => webhookInbox?.retryFailed() },
       { name: "sweep-bot-turns", run: async () => liveBot?.sweep() },
+      {
+        name: "fail-unanswered-replies",
+        run: () => failUnansweredReplies({ ...base, notifier }),
+      },
       {
         name: "return-quiet-handoffs",
         run: () => returnQuietHandoffs({ ...base, notifier }),

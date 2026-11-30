@@ -7,7 +7,7 @@ import { unansweredContactMessages } from "@/modules/conversations/handoff";
 // Longer than the Bot job's `maxDuration`, so a turn never outlives its lease.
 export const botLeaseMs = 120_000;
 
-// Only verified jobs and daily maintenance call this resolver. It derives
+// Only verified jobs and the sweep call this resolver. It derives
 // proof from the stored Channel phone-number-id, never a request's Tenant id.
 export const resolveBotConversation = async (db: Database, conversationId: string) => {
   const [found] = await db

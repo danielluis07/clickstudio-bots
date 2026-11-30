@@ -1,0 +1,58 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "037593b5-87d3-46d7-8b62-84f2d31b68b8",
+  "prevIds": [
+    "263f82b3-8855-4d78-a12a-e394e94aa6fc",
+    "429b5939-72ac-4218-af85-4e949e78e561"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message",
+        "message_pending_dashboard_reply_sent_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_pending_dashboard_reply_sent_at_idx",
+        "n|idx|public.message_pending_dashboard_reply_sent_at_idx",
+        "e|idx|public.message_pending_dashboard_reply_sent_at_idx",
+        "n|rel|public.message_pending_dashboard_reply_sent_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message",
+        "n|sch|public",
+        "n|col|public.message.sent_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message",
+        "name": "message_pending_dashboard_reply_sent_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "sent_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"origin\" = 'dashboard' and \"status\" = 'pending' and \"wamid\" is null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}
