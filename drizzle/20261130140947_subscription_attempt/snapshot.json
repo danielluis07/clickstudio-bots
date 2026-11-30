@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "712c0b98-e72c-4dac-96cd-48168119fe62",
+  "id": "d7cead7a-80bb-4e53-92a0-1a6d388aeca7",
   "prevIds": [
     "039d4144-9509-43ba-93e1-ccd81c8f8424"
   ],
@@ -21,7 +21,8 @@
         "n|rel|public.subscription_attempt",
         "n|type|public.subscription_attempt",
         "n|rel|public.subscription_attempt_pkey",
-        "n|rel|public.subscription_attempt_reference_key"
+        "n|rel|public.subscription_attempt_reference_key",
+        "n|rel|public.subscription_attempt_mercado_pago_id_key"
       ],
       "reads": [
         "n|sch|public"
@@ -155,6 +156,22 @@
         "schema": "public",
         "table": "subscription_attempt",
         "name": "attempted_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "subscription_attempt",
+        "name": "search_until",
         "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": true,
@@ -383,6 +400,20 @@
         "nameExplicit": false,
         "columns": [
           "reference"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "subscription_attempt",
+        "name": "subscription_attempt_mercado_pago_id_key",
+        "nameExplicit": false,
+        "columns": [
+          "mercado_pago_id"
         ],
         "nullsNotDistinct": false,
         "entityType": "uniques"

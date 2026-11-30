@@ -44,12 +44,13 @@ export const subscription = pgTable("subscription", {
   ...timestamps(),
 });
 
-export const subscriptionAttemptOutcomes = ["subscribed", "duplicate", "nothing"] as const;
+export const subscriptionAttemptOutcomes = ["subscribed", "cancelled", "nothing"] as const;
 
 // One Subscription attempt, recorded before Mercado Pago is called, so a
 // `preapproval` whose answer never arrived is still found and adopted or
 // cancelled (#292). Written only by `modules/billing`. Its id is sent as
-// `X-Idempotency-Key`.
+// `X-Idempotency-Key`. A preapproval found with no attempt of its own gets
+// one, with the preapproval's id as its reference.
 export const subscriptionAttempt = pgTable(
   "subscription_attempt",
   {
@@ -62,13 +63,14 @@ export const subscriptionAttempt = pgTable(
     reference: text("reference").notNull().unique(),
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     // What the Subscription is stored with if it is adopted, and the email
-    // Mercado Pago is searched by.
+    // Mercado Pago is searched by, until `search_until`.
+    searchUntil: timestamp("search_until", { withTimezone: true }).notNull(),
     payerEmail: text("payer_email").notNull(),
     cardLastFour: text("card_last_four"),
     // The preapproval it created, once known.
-    mercadoPagoId: text("mercado_pago_id"),
-    // What came of it; null while it may have created something not seen yet.
-    // `subscribed`: the Tenant's Subscription. `duplicate`: a preapproval that
+    mercadoPagoId: text("mercado_pago_id").unique(),
+    // What came of it; null while that isn't settled. `subscribed`: the
+    // Tenant's Subscription. `cancelled`: a preapproval that never was, and
     // was cancelled. `nothing`: refused, or never found.
     outcome: text("outcome", { enum: subscriptionAttemptOutcomes }),
     // Set once whatever it created must be cancelled rather than adopted: it

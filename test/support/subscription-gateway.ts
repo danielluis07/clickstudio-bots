@@ -168,6 +168,10 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     },
     fetchPayment: async (id) => found(payments, id),
     fetchAuthorizedPayment: async (id) => found(authorizedPayments, id),
+    fetchPaymentIds: async (subscriptionId) =>
+      [...authorizedPayments.values()].flatMap((charge) =>
+        charge.subscriptionId === subscriptionId && charge.paymentId ? [charge.paymentId] : [],
+      ),
     // The one added last is the most recent.
     async fetchLatestAuthorizedPayment(subscriptionId) {
       const charges = [...authorizedPayments.values()].filter(

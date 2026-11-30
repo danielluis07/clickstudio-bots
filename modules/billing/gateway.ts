@@ -67,7 +67,8 @@ export type SubscriptionGateway = {
     subscription: NewProviderSubscription,
   ): Promise<{ ok: true; subscription: ProviderSubscription } | { ok: false; error: "rejected" }>;
   fetchSubscription(id: string): Promise<ProviderSubscription>;
-  // The same, or null when the provider has no such Subscription.
+  // The same, or null when the provider has no such Subscription or won't
+  // show it to us (another application's).
   findSubscription(id: string): Promise<ProviderSubscription | null>;
   // The ids of the Subscriptions with that payer and exactly that reference,
   // whatever their status. One just created may not be found yet.
@@ -89,4 +90,6 @@ export type SubscriptionGateway = {
   fetchLatestAuthorizedPayment(
     subscriptionId: string,
   ): Promise<{ subscriptionId: string; paymentId: string | null } | null>;
+  // The payments of all of a Subscription's monthly charges, oldest first.
+  fetchPaymentIds(subscriptionId: string): Promise<string[]>;
 };

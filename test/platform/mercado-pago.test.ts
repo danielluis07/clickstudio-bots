@@ -138,8 +138,10 @@ describe("Mercado Pago gateway", () => {
       externalReference: "23546246234",
     });
 
-    const missing = gatewayAnswering(() => new Response(null, { status: 404 }));
-    expect(await missing.gateway.findSubscription("none")).toBeNull();
+    for (const status of [403, 404]) {
+      const missing = gatewayAnswering(() => new Response(null, { status }));
+      expect(await missing.gateway.findSubscription("none")).toBeNull();
+    }
     const down = gatewayAnswering(() => new Response(null, { status: 503 }));
     await expect(down.gateway.findSubscription("any")).rejects.toThrow(MercadoPagoRequestError);
   });
@@ -170,6 +172,27 @@ describe("Mercado Pago gateway", () => {
       "https://api.mercadopago.com/preapproval/search?payer_email=dona%2Bbot%40sorriso.example&offset=0&limit=50",
       "https://api.mercadopago.com/preapproval/search?payer_email=dona%2Bbot%40sorriso.example&offset=50&limit=50",
     ]);
+  });
+
+  test("lists the payments of every page of a preapproval's charges, oldest first", async () => {
+    const all = Array.from({ length: 52 }, (_, n) => ({
+      preapproval_id: preapproval.id,
+      date_created: new Date(Date.UTC(2030, 0, 1) - n * 1000).toISOString(),
+      payment: n === 1 ? null : { id: n },
+    }));
+    const { gateway } = gatewayAnswering((request) => {
+      const query = new URL(request.url).searchParams;
+      const offset = Number(query.get("offset"));
+      return Response.json({
+        paging: { offset, limit: 50, total: all.length },
+        results: all.slice(offset, offset + Number(query.get("limit"))),
+      });
+    });
+
+    const ids = await gateway.fetchPaymentIds(preapproval.id);
+    expect(ids).toHaveLength(51);
+    expect(ids.slice(0, 2)).toEqual(["51", "50"]);
+    expect(ids.slice(-2)).toEqual(["2", "0"]);
   });
 
   test("fetches and cancels a preapproval", async () => {

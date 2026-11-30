@@ -77,7 +77,12 @@ or interrupted command remains marked for daily retry, after the two-minute leas
 The authenticated `GET /api/cron/daily` runs at 05:00 UTC. It retries failed or
 interrupted disconnections, then deletes Tenants whose recovery deadline has
 arrived. Each deletion rechecks cancellation under the same Tenant row lock used
-by reactivation and skips a live administrator operation. Independent daily tasks
+by reactivation and skips a live administrator operation. It also skips a Tenant
+with a Subscription that isn't cancelled or an open
+[Subscription attempt](billing.md#subscription-attempts), which could charge the
+card with nobody knowing: the sweep cancels or settles it, and the Tenant is
+deleted the next day. Without Mercado Pago's credentials the sweep can't, so such
+a Tenant stays until they are configured. Independent daily tasks
 continue even if another task fails; a failed disconnection reports a failed task.
 
 Deletion removes the Tenant, memberships, invitations, legal acceptances, Channel

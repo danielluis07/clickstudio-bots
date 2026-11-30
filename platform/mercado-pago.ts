@@ -160,6 +160,9 @@ export const createMercadoPagoGateway = ({
     return response.json() as Promise<unknown>;
   };
 
+  const getPreapproval = async (id: string) =>
+    toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+
   return {
     async createSubscription(subscription: {
       cardToken: string;
@@ -198,15 +201,13 @@ export const createMercadoPagoGateway = ({
       }
     },
 
-    async fetchSubscription(id: string) {
-      return toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
-    },
+    fetchSubscription: getPreapproval,
 
     async findSubscription(id: string) {
       try {
-        return toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+        return await getPreapproval(id);
       } catch (error) {
-        if (httpStatusOf(error) === 404) return null;
+        if ([403, 404].includes(httpStatusOf(error) ?? 0)) return null;
         throw error;
       }
     },
@@ -304,6 +305,26 @@ export const createMercadoPagoGateway = ({
             paymentId: latest.payment ? String(latest.payment.id) : null,
           }
         : null;
+    },
+
+    // Every page, since the search documents no sort.
+    async fetchPaymentIds(subscriptionId: string) {
+      const charges: z.infer<typeof authorizedPaymentSearchSchema>["results"] = [];
+      while (true) {
+        const query = new URLSearchParams({
+          preapproval_id: resourceId(subscriptionId),
+          offset: String(charges.length),
+          limit: String(searchPageSize),
+        });
+        const page = authorizedPaymentSearchSchema.parse(
+          await call("GET", `/authorized_payments/search?${query}`),
+        );
+        charges.push(...page.results);
+        if (!page.results.length || charges.length >= page.paging.total) break;
+      }
+      return charges
+        .toSorted((a, b) => Date.parse(a.date_created) - Date.parse(b.date_created))
+        .flatMap(({ payment }) => (payment ? [String(payment.id)] : []));
     },
   };
 };

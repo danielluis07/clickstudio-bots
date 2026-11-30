@@ -17,8 +17,8 @@ import { organization, subscription, subscriptionCharge } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
-import { reportError, type Diagnostics } from "@/platform/diagnostics";
-import { createAttempts } from "@/modules/billing/attempts";
+import { annotateError, type Diagnostics } from "@/platform/diagnostics";
+import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
 import type {
   ProviderPayment,
@@ -173,7 +173,6 @@ export const createSubscriptions = ({
       );
     return row ?? null;
   };
-  type OurSubscription = NonNullable<Awaited<ReturnType<typeof ourSubscription>>>;
 
   // A successful charge of the Subscription's amount ends a Grace period that
   // began before it, and the suspension that Grace period led to, even when
@@ -297,6 +296,14 @@ export const createSubscriptions = ({
       .set(chargeValues(payment))
       .where(and(eq(subscriptionCharge.mercadoPagoId, payment.id), notNewerThan(payment)));
 
+  const isStoredCharge = async (payment: ProviderPayment) => {
+    const [stored] = await db
+      .select({ id: subscriptionCharge.id })
+      .from(subscriptionCharge)
+      .where(eq(subscriptionCharge.mercadoPagoId, payment.id));
+    return Boolean(stored);
+  };
+
   // A charge of one of our Subscriptions: an approved one may end the Grace
   // period and the suspension, a rejected one starts the Grace period.
   const applyPayment = async (row: OurSubscription, payment: ProviderPayment) => {
@@ -330,7 +337,7 @@ export const createSubscriptions = ({
     diagnostics,
     ourSubscription,
     applySubscription,
-    applyLatestCharge,
+    applyPayment,
     storeCharge,
   });
 
@@ -345,20 +352,28 @@ export const createSubscriptions = ({
   };
 
   // A payment's notification: settles it on the Subscription it charged. One
-  // we don't know is settled first, since it may be ours.
+  // we don't know is settled first, since it may be ours. A payment that names
+  // one of our Tenants and whose Subscription can't be found throws, so it is
+  // reported and Mercado Pago sends it again.
   const receivePayment = async (payment: ProviderPayment, subscriptionId: string | null) => {
+    const reference = payment.externalReference;
     const charged = subscriptionId
       ? { mercadoPagoId: subscriptionId }
-      : payment.externalReference && (await subscriptionByReference(payment.externalReference));
-    if (!charged) return void (await refreshStoredCharge(payment));
-    let row = await ourSubscription(charged);
-    if (!row) {
+      : reference && (await subscriptionByReference(reference));
+    if (charged) {
+      const known = await ourSubscription(charged);
+      if (known) return settle(known, payment);
       const unknown = await attempts.settleUnknownId(charged.mercadoPagoId);
-      if (unknown?.outcome === "duplicate") return attempts.recordDuplicateCharge(unknown, payment);
-      row = await ourSubscription(charged);
+      if (unknown?.settlement === "cancelled")
+        return attempts.recordUnwantedCharge(unknown.tenantId, unknown.provider, payment);
+      const row = await ourSubscription(charged);
+      if (row) return settle(row, payment);
+      if (unknown?.settlement === "replaced") return void (await refreshStoredCharge(payment));
     }
-    if (row) await settle(row, payment);
-    else await refreshStoredCharge(payment);
+    await refreshStoredCharge(payment);
+    const tenantId = await attempts.tenantNamed(reference);
+    if (tenantId && !(await isStoredCharge(payment)))
+      throw annotateError(new Error("The payment's Subscription was not found"), { tenantId });
   };
 
   // Cancels a Subscription at Mercado Pago.
@@ -378,7 +393,7 @@ export const createSubscriptions = ({
   // Tenant's attempts left at Mercado Pago becomes unwanted, so none of it is
   // adopted once the Subscription is cancelled.
   const cancelKeepingPaidPeriod = async (tenantId: string, mercadoPagoId: string) => {
-    await attempts.disown(tenantId);
+    await attempts.disown(tenantId, mercadoPagoId);
     const current = await config!.gateway.fetchSubscription(mercadoPagoId);
     await applySubscription(current);
     if (current.status === cancelledStatus) return;
@@ -466,7 +481,7 @@ export const createSubscriptions = ({
       const alreadySubscribed = { ok: false as const, error: "already_subscribed" as const };
       if (!canSubscribeOver(await storedSubscription(scope.tenantId))) return alreadySubscribed;
 
-      const recovered = await attempts.settleOpenOf(scope.tenantId);
+      const recovered = await attempts.settleOpenOf(scope);
       const previous = await storedSubscription(scope.tenantId);
       if (previous && !canSubscribeOver(previous)) {
         if (!recovered) return alreadySubscribed;
@@ -492,7 +507,7 @@ export const createSubscriptions = ({
       const startDate = afterPaidMonth ? paidEnd : trialEnd;
       // A failure from here on leaves the attempt open: if the Subscription
       // was created, its notification, the sweep or a retry adopts it.
-      const attempt = await attempts.open(scope.tenantId, card);
+      const attempt = await attempts.open(scope, card);
       const created = await config.gateway.createSubscription({
         cardToken: card.cardToken,
         payerEmail: card.payerEmail,
@@ -510,26 +525,14 @@ export const createSubscriptions = ({
       }
       const provider = created.subscription;
       await attempts.recordPreapproval(attempt, provider.id);
-      // Cancels it now, or leaves it to the sweep if that fails. The owner's
-      // answer is the same either way.
-      const discard = () =>
-        attempts.discard(attempt, provider.id).catch((error) =>
-          reportError(diagnostics, "billing_subscribe_failed", error, {
-            tenantId: scope.tenantId,
-          }),
-        );
       // With a card token Mercado Pago authorizes at once or refuses. Anything
-      // else might charge later.
-      if (provider.status !== activeStatus) {
-        await discard();
-        return cardRejected;
-      }
-      // Of two subscribes at once one is stored and the other cancelled.
-      if ((await attempts.store(scope.tenantId, provider, attempt)) === "taken") {
-        await discard();
-        return alreadySubscribed;
-      }
-      await attempts.close(attempt, "subscribed", provider.id);
+      // else might charge later, so it is cancelled. Of two subscribes at once
+      // one is stored and the other cancelled.
+      const active = provider.status === activeStatus;
+      const stored = active ? await attempts.store(attempt, provider) : "refused";
+      if (stored !== "stored" && (await attempts.discard(attempt, provider.id)) === "discarded")
+        return active ? alreadySubscribed : cardRejected;
+      await attempts.close(attempt, "subscribed");
       return {
         ok: true as const,
         firstChargeAt: startDate,
@@ -630,9 +633,12 @@ export const createSubscriptions = ({
         else await attempts.settleUnknown(provider);
       } else if (type === "subscription_authorized_payment") {
         const invoice = await gateway.fetchAuthorizedPayment(id);
-        if (!invoice.paymentId) return;
-        const payment = await gateway.fetchPayment(invoice.paymentId);
-        await receivePayment(payment, invoice.subscriptionId);
+        const mercadoPagoId = invoice.subscriptionId;
+        if (invoice.paymentId)
+          await receivePayment(await gateway.fetchPayment(invoice.paymentId), mercadoPagoId);
+        // Not charged yet, but it names a preapproval that may be ours.
+        else if (!(await ourSubscription({ mercadoPagoId })))
+          await attempts.settleUnknownId(mercadoPagoId);
       } else if (type === "payment") {
         const payment = await gateway.fetchPayment(id);
         await receivePayment(payment, payment.subscriptionId);
