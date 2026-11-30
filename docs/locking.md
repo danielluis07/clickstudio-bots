@@ -224,7 +224,8 @@ A Mercado Pago notification, and
 the sweep's reconciliation of each Subscription it re-reads, write with
 single `UPDATE`s outside any transaction, after the Mercado Pago call that
 fed them: the `subscription` row (rank 4: its state, its Grace period, its
-last charge, and for the sweep `reconciled_at` before the calls), then, for
+last charge, and for the sweep `reconciled_at` before the calls, put back if
+its time for Mercado Pago ends halfway), then, for
 an approved charge, the one Tenant row's
 `suspended_at` (rank 2), never both at once. Starting a Grace period reads
 the Tenant row's `suspended_at` in a subquery, which takes no row lock.
@@ -254,6 +255,9 @@ the unique key for the first statement and then skips it; no lower lock
 serialises them, and none is needed, since neither holds anything the other
 waits for. Each statement holds nothing else and ends at
 once. The row has no foreign key to the User.
+The sweep's `check-billing-budget` writes the one row of `billing_sweep` with
+one `INSERT ... ON CONFLICT DO UPDATE` outside any transaction. No other path
+writes that row, it has no foreign key, and the statement holds nothing else.
 Tenant deletion cascades into `subscription_attempt`, `subscription`,
 `subscription_charge` and `billing_warning` under the Tenant row it already holds `for update`.
 

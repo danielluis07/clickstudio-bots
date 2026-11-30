@@ -254,44 +254,49 @@ export const sweepRoute = createSweepRoute({
         }
       : null,
   diagnostics,
-  tasks: [
-    // Alerts first: after a large incident the recovery tasks below can use
-    // the whole time limit, and the alerts matter most then.
-    { name: "alert-stale-inbox", run: async () => webhookInbox?.alertStaleQueue() },
-    {
-      name: "alert-bot-handoff-spikes",
-      run: () => alertBotHandoffSpikes({ ...base, diagnostics }),
-    },
-    {
-      name: "check-channel-health",
-      run: () => sweepChannelHealth({ ...base, diagnostics }),
-    },
-    // Before billing is enforced, so a Tenant that did subscribe isn't
-    // Suspended. With billing on or off: a platform administrator may
-    // subscribe before launch.
-    { name: "settle-subscription-attempts", run: () => billing.settleAttempts() },
-    // Before the Bot's own recovery, so a Tenant whose Trial just ended gets
-    // no stranded turn re-enqueued in the same run.
-    { name: "enforce-billing", run: () => billing.sweep() },
-    // With billing on or off: retries what the cancel command couldn't
-    // cancel at Mercado Pago.
-    {
-      name: "cancel-canceled-tenant-subscriptions",
-      run: () => billing.cancelForCanceledTenants(),
-    },
-    { name: "requeue-inbox-events", run: async () => webhookInbox?.requeueStalled() },
-    { name: "retry-failed-inbox-events", run: async () => webhookInbox?.retryFailed() },
-    { name: "sweep-bot-turns", run: async () => liveBot?.sweep() },
-    {
-      name: "return-quiet-handoffs",
-      run: () => returnQuietHandoffs({ ...base, notifier }),
-    },
-    // After the recovery tasks: emails go out only for a bounded time, and an
-    // unsent one waits for the next run.
-    { name: "send-billing-warnings", run: () => billing.sendWarnings() },
-    // Last, so the daily cron's watchdog sees when a run reached its end.
-    { name: "record-sweep-run", run: () => recordSweepRun(base) },
-  ],
+  tasks: () => {
+    // What this run may spend on Mercado Pago, in all its billing tasks.
+    const budget = billing.startSweepBudget();
+    return [
+      // Alerts first: after a large incident the recovery tasks below can use
+      // the whole time limit, and the alerts matter most then.
+      { name: "alert-stale-inbox", run: async () => webhookInbox?.alertStaleQueue() },
+      {
+        name: "alert-bot-handoff-spikes",
+        run: () => alertBotHandoffSpikes({ ...base, diagnostics }),
+      },
+      {
+        name: "check-channel-health",
+        run: () => sweepChannelHealth({ ...base, diagnostics }),
+      },
+      // Before billing is enforced, so a Tenant that did subscribe isn't
+      // Suspended. With billing on or off: a platform administrator may
+      // subscribe before launch.
+      { name: "settle-subscription-attempts", run: () => billing.settleAttempts(budget) },
+      // Before the Bot's own recovery, so a Tenant whose Trial just ended gets
+      // no stranded turn re-enqueued in the same run.
+      { name: "enforce-billing", run: () => billing.sweep(budget) },
+      // With billing on or off: retries what the cancel command couldn't
+      // cancel at Mercado Pago.
+      {
+        name: "cancel-canceled-tenant-subscriptions",
+        run: () => billing.cancelForCanceledTenants(budget),
+      },
+      { name: "check-billing-budget", run: () => billing.checkSweepBudget(budget) },
+      { name: "requeue-inbox-events", run: async () => webhookInbox?.requeueStalled() },
+      { name: "retry-failed-inbox-events", run: async () => webhookInbox?.retryFailed() },
+      { name: "sweep-bot-turns", run: async () => liveBot?.sweep() },
+      {
+        name: "return-quiet-handoffs",
+        run: () => returnQuietHandoffs({ ...base, notifier }),
+      },
+      // After the recovery tasks: emails go out only for a bounded time, and an
+      // unsent one waits for the next run.
+      { name: "send-billing-warnings", run: () => billing.sendWarnings() },
+      // Last, so the daily cron's watchdog sees when a run reached its end.
+      { name: "record-sweep-run", run: () => recordSweepRun(base) },
+    ];
+  },
 });
 
 export const botJobRoute = createBotJobRoute(

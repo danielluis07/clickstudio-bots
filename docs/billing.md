@@ -9,7 +9,8 @@ Issues: [#253](https://github.com/danielluis07/clickstudio-bots/issues/253) (par
 [#260](https://github.com/danielluis07/clickstudio-bots/issues/260) (cancelling),
 [#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings),
 [#292](https://github.com/danielluis07/clickstudio-bots/issues/292) (Subscription attempts),
-[#293](https://github.com/danielluis07/clickstudio-bots/issues/293) (refused cards and failed calls).
+[#293](https://github.com/danielluis07/clickstudio-bots/issues/293) (refused cards and failed calls),
+[#297](https://github.com/danielluis07/clickstudio-bots/issues/297) (the sweep's time for Mercado Pago).
 Decision: [ADR 0012](adr/0012-mercado-pago-subscriptions-with-card-payment-brick.md).
 Terms: `GLOSSARY.md` → Billing.
 
@@ -189,10 +190,12 @@ all settle it the same way (`settle`):
 2. **The sweep's** `settle-subscription-attempts` task, with billing on or off,
    before billing is enforced. It looks for every open attempt older than 60
    seconds (a newer one's own answer may still come), up to 20 a run, the ones
-   looked for longest ago first. The first failed call ends the run and is
+   looked for longest ago first, within [the sweep's time for Mercado
+   Pago](#the-sweeps-time-for-mercado-pago). The first failed call ends the run and is
    reported as `sweep_task_failed`. An attempt is given up on once a search
    three days after it (or after the last sign that it created something,
-   `search_until`) finds nothing or fails, or still can't find the one it is
+   `search_until`) finds nothing, fails or takes longer than a whole run's
+   time, or still can't find the one it is
    known to have made. Until then that fails the run. That is reported as `billing_attempt_unsettled`.
 3. **The owner's retry**, before anything new is created. If the first try did
    create the Subscription, that one is kept, with the card of the first try,
@@ -458,12 +461,48 @@ Pago is likely down, and waiting out a 10-second timeout per Subscription
 would use up the sweep's 60-second limit before the Bot's own recovery. The
 failed Subscription goes to the back of the queue, so it doesn't block the
 others next run. Either way the task still Suspends from what is stored,
-then reports `sweep_task_failed`.
+then reports `sweep_task_failed`. A slow Mercado Pago is bounded by [the
+sweep's time for it](#the-sweeps-time-for-mercado-pago).
 
 A Tenant Suspended after its Grace period keeps an `authorized`
 Subscription with a Grace period until Mercado Pago cancels or pauses it,
 so it is re-read every run. That costs three Mercado Pago calls and no extra
 database work, and it is how a late retry with a lost webhook is found.
+
+## The sweep's time for Mercado Pago
+
+The first failed call bounds an unreachable Mercado Pago. A slow one is bounded
+by one budget of **15 seconds** per sweep run (`modules/billing/sweep-budget.ts`),
+shared by every task that calls it and counted from the first of them. No
+request, not even a search's next page, starts after it. The last one may take
+its 10-second timeout, so billing calls nothing after 25 seconds of the sweep's 60.
+
+| Task | Starts another item until |
+| --- | --- |
+| `settle-subscription-attempts` | 5 seconds |
+| `enforce-billing` (re-reading Subscriptions) | 10 seconds |
+| `cancel-canceled-tenant-subscriptions` | 15 seconds |
+
+So slow work in one task doesn't keep the next from its turn every run. An item
+already started may use all that is left of the 15 seconds. What a task doesn't
+use is left for the next ones. The cancel command has no budget.
+
+**What is left out** waits for the next run, which starts with it
+(`reconciled_at`, `checked_at`). One interrupted halfway returns to the front,
+unless it was its task's first in that run: then it goes to the back, as a
+failed one does, so it can't keep the others out. An interrupted item is safe to
+do again, as after a failed call.
+
+**Running out fails nothing.** The task succeeds and billing is still enforced
+from what is stored. `check-billing-budget` records it as
+`billing_sweep_out_of_time`, with the task as `operation`. It is only logged
+the first time, and reported (one Sentry issue) when:
+
+- the previous run ran out too (`billing_sweep.spent_runs`), or
+- a task with work to do reached none of it in this run.
+
+When it is reported, see whether Mercado Pago is slow. If it isn't, there is
+more work per run than fits: `operation` says in which task.
 
 ## Warnings
 

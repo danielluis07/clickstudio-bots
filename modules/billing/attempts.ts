@@ -16,6 +16,7 @@ import type {
   SubscriptionGateway,
 } from "@/modules/billing/gateway";
 import { activeStatus, cancelledStatus } from "@/modules/billing/provider-status";
+import { OutOfTimeError, type SweepBudget } from "@/modules/billing/sweep-budget";
 
 type Attempt = typeof subscriptionAttempt.$inferSelect;
 export type OurSubscription = { tenantId: string; mercadoPagoId: string; amountCents: number };
@@ -58,6 +59,7 @@ export const createAttempts = ({
   db,
   clock,
   config,
+  budget,
   diagnostics,
   ourSubscription,
   applySubscription,
@@ -67,6 +69,8 @@ export const createAttempts = ({
   db: Database;
   clock: Clock;
   config: { gateway: SubscriptionGateway } | null;
+  // The sweep's time for Mercado Pago, which `config`'s gateway keeps to.
+  budget: SweepBudget;
   diagnostics?: Diagnostics;
   ourSubscription: (
     by: { mercadoPagoId: string } | { tenantId: string },
@@ -467,8 +471,11 @@ export const createAttempts = ({
         externalReference: attempt.reference,
       });
     } catch (error) {
-      // A search that never answers doesn't keep the owner out for ever.
-      if (overdue) return giveUp();
+      // A search that never answers doesn't keep the owner out for ever, nor
+      // one that takes longer than the whole of a sweep's time. One that only
+      // had what was left of it is tried again.
+      const cutShort = error instanceof OutOfTimeError && !error.first;
+      if (overdue && !cutShort) return giveUp();
       throw error;
     }
     if (!found.length) return overdue ? giveUp() : false;
@@ -600,8 +607,9 @@ export const createAttempts = ({
 
     // Settles every attempt that never got an answer, so a lost notification
     // doesn't matter. Like `reconcile`, the ones looked for longest ago go
-    // first, and the first failure ends the run and is rethrown. Returns how
-    // many it looked for.
+    // first, and the first failure ends the run and is rethrown. What the
+    // budget has no time for waits for the next run. Returns how many it
+    // looked for.
     async settleDue() {
       if (!config) return 0;
       const due = await db
@@ -615,11 +623,11 @@ export const createAttempts = ({
         )
         .orderBy(sql`${subscriptionAttempt.checkedAt} asc nulls first`, asc(subscriptionAttempt.id))
         .limit(attemptBatch);
-      for (const attempt of due) {
-        await update(attempt, { checkedAt: clock.now() });
-        await settleAttempt(attempt);
-      }
-      return due.length;
+      return budget.each("settle-subscription-attempts", due, {
+        stamp: (attempt) => update(attempt, { checkedAt: clock.now() }),
+        work: settleAttempt,
+        putBack: (attempt) => update(attempt, { checkedAt: attempt.checkedAt }),
+      });
     },
   };
 };
