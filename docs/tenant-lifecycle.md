@@ -82,7 +82,17 @@ with a Subscription that isn't cancelled or an open
 [Subscription attempt](billing.md#subscription-attempts), which could charge the
 card with nobody knowing: the sweep cancels or settles it, and the Tenant is
 deleted the next day. Without Mercado Pago's credentials the sweep can't, so such
-a Tenant stays until they are configured. Independent daily tasks
+a Tenant stays until they are configured.
+
+A Tenant kept this way is reported every day as `billing_tenant_deletion_blocked`,
+one Sentry issue per Tenant. **A person must act**: the Privacy Policy's 30 days
+still apply, so only fixing the cause bounds the delay. See
+[what to do](billing.md#when-a-canceled-tenant-cannot-be-deleted). A deletion
+that fails is reported as `tenant_deletion_failed` with the Tenant's id. Neither
+stops the deletion of the other Tenants, and the next day tries again. A failed
+deletion then fails the task; a kept Tenant does not.
+
+Independent daily tasks
 continue even if another task fails; a failed disconnection reports a failed task.
 
 Deletion removes the Tenant, memberships, invitations, legal acceptances, Channel

@@ -226,7 +226,10 @@ export const dailyCronRoute = createDailyCronRoute({
   diagnostics,
   tasks: [
     { name: "disconnect-canceled-channels", run: () => tenantLifecycle.retryDisconnections() },
-    { name: "delete-canceled-tenants", run: () => pruneCanceledTenants(db, systemClock) },
+    {
+      name: "delete-canceled-tenants",
+      run: () => pruneCanceledTenants(db, systemClock, diagnostics),
+    },
     { name: "prune-inbox", run: () => pruneInboxEvents(db, systemClock) },
     { name: "retry-reply-warnings", run: () => botAllowance.retryWarnings() },
     { name: "prune-bot-turn-records", run: () => pruneBotTurnRecords(db, systemClock) },
