@@ -7,3 +7,7 @@ export {
   type TourTargetId,
 } from "@/modules/tenancy/hooks/tour-steps";
 export { useMemberTour } from "@/modules/tenancy/hooks/use-member-tour";
+export {
+  useOwnerInvitationResend,
+  type OwnerInvitationState,
+} from "@/modules/tenancy/hooks/use-owner-invitation-resend";

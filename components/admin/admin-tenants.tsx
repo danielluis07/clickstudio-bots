@@ -1,7 +1,12 @@
 import { AdminTrials } from "@/components/admin/admin-trials";
 import { CreateTenantForm } from "@/components/admin/create-tenant-form";
+import { OwnerlessTenants } from "@/components/admin/ownerless-tenants";
+import { tenantOnboarding } from "@/server/services";
 
-export function AdminTenants({ actorId }: { actorId: string }) {
+export async function AdminTenants({ actorId }: { actorId: string }) {
+  const ownerless = await tenantOnboarding.listOwnerless(actorId);
+  const tenants = ownerless.ok ? ownerless.tenants : [];
+
   return (
     <div className="flex flex-col gap-8">
       <h1 className="text-3xl font-semibold tracking-tight">Administração</h1>
@@ -15,8 +20,11 @@ export function AdminTenants({ actorId }: { actorId: string }) {
             aceito.
           </p>
         </div>
-        <CreateTenantForm />
+        <CreateTenantForm
+          openInvitationIds={tenants.flatMap((tenant) => tenant.invitation?.id ?? [])}
+        />
       </section>
+      <OwnerlessTenants tenants={tenants} />
       <AdminTrials actorId={actorId} />
     </div>
   );

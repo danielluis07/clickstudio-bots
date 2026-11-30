@@ -1,4 +1,30 @@
-# Tenant cancellation and manual exports
+# Tenant lifecycle: owner invitations, cancellation and manual exports
+
+## The owner's invitation
+
+Creating a Tenant on `/admin` emails its owner an invitation that lasts 7 days.
+If the email can't be sent, the Tenant still exists: the page shows it as
+created, with a warning and the link to send by hand. Don't submit the form
+again, which would create a second Tenant.
+
+`/admin` lists the Tenants that have no owner yet, with the invited email and
+whether the invitation is pending or expired. A Tenant whose invitation was
+deleted along with the administrator who sent it shows as "Sem convite".
+Canceled Tenants are not listed.
+
+"Reenviar convite" cancels the Tenant's pending owner invitation, expired or
+not, creates a new one with a fresh 7 days and emails it. The email can be
+corrected first. The old link is refused from then on, even if the new email
+can't be sent; in that case the page shows the new link. A link shown for sending
+by hand goes away once its invitation is replaced or accepted. A resend is refused for
+a canceled Tenant (reactivate it first) and for one that already has an owner,
+and the module rechecks that the actor is a platform administrator. Each resend
+is recorded as `invitation.resent` in [Member activity](member-activity.md),
+without the email.
+
+Code: `createTenantOnboarding` (`modules/tenancy/onboarding.ts`).
+
+## Cancellation and export commands
 
 Against a local database, apply the migrations with `bun run db:migrate` before
 using these commands; CI applies production's
