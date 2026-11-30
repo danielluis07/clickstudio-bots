@@ -208,33 +208,36 @@ export const createSubscriptions = ({
   // the charge is reported only after the sweep Suspended the Tenant. Without
   // a Grace period it ends a suspension that began before it. The card check
   // Mercado Pago makes when subscribing is smaller, and a charge from before
-  // either (a replayed notification) settles nothing.
+  // either (a replayed notification) settles nothing. The three writes happen
+  // together, holding the Tenant row first (docs/locking.md): whether the
+  // suspension ends depends on the Grace period still being there.
   const recordCharge = async (row: OurSubscription, charge: ChargeAttempt) => {
     if (isCardCheck(row, charge.amountCents)) return;
     const ours = eq(subscription.mercadoPagoId, row.mercadoPagoId);
-    const endedGrace = await db
-      .update(subscription)
-      .set({ graceEndsAt: null })
-      .where(and(ours, lte(subscription.graceEndsAt, graceEndFrom(charge.at))))
-      .returning({ id: subscription.id });
-    await db
-      .update(subscription)
-      .set({ lastChargedAt: charge.at })
-      .where(
-        and(
-          ours,
-          or(isNull(subscription.lastChargedAt), lt(subscription.lastChargedAt, charge.at)),
-        ),
-      );
-    await db
-      .update(organization)
-      .set({ suspendedAt: null })
-      .where(
-        and(
-          eq(organization.id, row.tenantId),
-          endedGrace.length ? undefined : lte(organization.suspendedAt, charge.at),
-        ),
-      );
+    const tenant = eq(organization.id, row.tenantId);
+    await db.transaction(async (tx) => {
+      await tx.select({ id: organization.id }).from(organization).where(tenant).for("update");
+      const endedGrace = await tx
+        .update(subscription)
+        .set({ graceEndsAt: null })
+        .where(and(ours, lte(subscription.graceEndsAt, graceEndFrom(charge.at))))
+        .returning({ id: subscription.id });
+      await tx
+        .update(subscription)
+        .set({ lastChargedAt: charge.at })
+        .where(
+          and(
+            ours,
+            or(isNull(subscription.lastChargedAt), lt(subscription.lastChargedAt, charge.at)),
+          ),
+        );
+      await tx
+        .update(organization)
+        .set({ suspendedAt: null })
+        .where(
+          and(tenant, endedGrace.length ? undefined : lte(organization.suspendedAt, charge.at)),
+        );
+    });
   };
 
   // A refused charge of the Subscription's amount starts its Grace period,
