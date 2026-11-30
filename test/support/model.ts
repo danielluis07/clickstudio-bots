@@ -40,6 +40,7 @@ export const createTestModel = (): TestModel => {
       return {
         text: response.text ?? "",
         toolCalls: response.toolCalls ?? [],
+        cutOff: response.cutOff ?? false,
         usage: {
           inputTokens: 0,
           outputTokens: 0,

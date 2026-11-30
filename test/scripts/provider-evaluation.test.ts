@@ -53,6 +53,8 @@ test("a run uses the production Bot and reports measured usage, latency and proj
     cacheReadTokens: 1_000,
     cacheWriteTokens: 80,
     toolRoundTrips: 0,
+    cutOffReplies: 0,
+    overlongReplies: 0,
   });
   expect(run.cases[0].latencyMs).toBe(100);
   expect(run.cases[0].cost).toBeCloseTo(0.0004);

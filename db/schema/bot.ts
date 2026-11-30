@@ -137,6 +137,11 @@ export const botTurnRecord = pgTable(
     cacheReadTokens: integer("cache_read_tokens").notNull(),
     cacheWriteTokens: integer("cache_write_tokens").notNull(),
     toolRoundTrips: integer("tool_round_trips").notNull(),
+    // Model responses that stopped at the output limit, and complete ones too
+    // long for WhatsApp. Their text was never sent. Zero on rows written before
+    // they were counted.
+    cutOffReplies: integer("cut_off_replies").notNull().default(0),
+    overlongReplies: integer("overlong_replies").notNull().default(0),
     durationMs: integer("duration_ms").notNull(),
     // Of `durationMs`, the time spent waiting on the Model, including a call
     // that timed out. Null when the turn never called it, and on rows written

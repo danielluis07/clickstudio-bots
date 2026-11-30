@@ -44,7 +44,8 @@ server, whatever the provider checked:
   fills an empty name, because Members also give the Contact its name; a
   Member's correction is never replaced. The sandbox follows the same rule.
 - A response that captures without writing a reply gets one tool round trip,
-  so the model can write that reply. It is metered as a tool round trip.
+  so the model can write that reply. It is metered as a tool round trip. One that
+  was [cut off](live-bot.md#reply-length) is asked for again instead.
 
 The capture choices go into the cached instructions. The turn's Contact
 details are sent separately, after the cached prefix, and list only the
