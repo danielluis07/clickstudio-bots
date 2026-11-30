@@ -14,11 +14,19 @@ import {
 } from "@/db/schema";
 import { tenantRecoveryDays } from "@/modules/tenancy/lifecycle-policy";
 import type { Clock } from "@/platform/clock";
+import { reportDiagnostic, reportError, type Diagnostics } from "@/platform/diagnostics";
 import { daysBefore } from "@/platform/time";
 
 // System-only maintenance, called by the authenticated daily task. Recheck
-// eligibility under the same row lock as cancellation and reactivation.
-export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
+// eligibility under the same row lock as cancellation and reactivation. A
+// Tenant that is kept, or whose deletion fails, doesn't stop the others. Both
+// are reported at the end, since a slow report must not keep the others here,
+// and a failure then fails the task.
+export const pruneCanceledTenants = async (
+  db: Database,
+  clock: Clock,
+  diagnostics?: Diagnostics,
+) => {
   const now = clock.now();
   const cutoff = daysBefore(now, tenantRecoveryDays);
   const expired = and(
@@ -30,9 +38,9 @@ export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
     .from(organization)
     .where(expired)
     .orderBy(asc(organization.id));
-  let deleted = 0;
-  for (const { id: tenantId } of candidates) {
-    const removed = await db.transaction(async (tx) => {
+  // Holding the Tenant row, so its eligibility can't change meanwhile.
+  const deleteTenant = (tenantId: string) =>
+    db.transaction(async (tx) => {
       // The longest legitimate statements: the cascade from the Tenant and the
       // scan of raw inbox events. Requests keep the role's shorter limit (#148).
       await tx.execute(sql`set local statement_timeout = '120s'`);
@@ -41,7 +49,7 @@ export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
         .from(organization)
         .where(and(eq(organization.id, tenantId), expired))
         .for("update");
-      if (!tenant) return false;
+      if (!tenant) return "ineligible" as const;
       // Deleting it would forget a preapproval that may still charge the card.
       // The sweep cancels or settles it first (#292). Read after the lock, in a
       // statement of its own, so one adopted while waiting for it is seen.
@@ -55,7 +63,7 @@ export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
         .from(subscriptionAttempt)
         .where(and(eq(subscriptionAttempt.tenantId, tenantId), isNull(subscriptionAttempt.outcome)))
         .limit(1);
-      if (charging || unsettled) return false;
+      if (charging || unsettled) return "blocked" as const;
       const identities = await tx
         .select({ id: user.id, email: user.email })
         .from(user)
@@ -100,9 +108,29 @@ export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
               or(eq(verification.value, identity.id), eq(verification.identifier, identity.email)),
             );
       }
-      return true;
+      return "deleted" as const;
     });
-    if (removed) deleted++;
+
+  let deleted = 0;
+  const blocked: string[] = [];
+  const failed: { tenantId: string; error: unknown }[] = [];
+  for (const { id: tenantId } of candidates) {
+    try {
+      const outcome = await deleteTenant(tenantId);
+      if (outcome === "deleted") deleted++;
+      if (outcome === "blocked") blocked.push(tenantId);
+    } catch (error) {
+      failed.push({ tenantId, error });
+    }
   }
+  await Promise.all([
+    ...failed.map(({ tenantId, error }) =>
+      reportError(diagnostics, "tenant_deletion_failed", error, { tenantId }),
+    ),
+    ...blocked.map((tenantId) =>
+      reportDiagnostic(diagnostics, { kind: "billing_tenant_deletion_blocked", tenantId }),
+    ),
+  ]);
+  if (failed.length) throw new Error("Tenant deletion failed");
   return { deleted };
 };

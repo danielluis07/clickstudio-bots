@@ -348,6 +348,33 @@ until it succeeds, so a failure is never dropped. `paid_until` is kept as for
 an owner's cancellation, so a Tenant reactivated within its recovery window
 keeps its Bot for the month it paid for, and then must subscribe again.
 
+Without `MERCADO_PAGO_ACCESS_TOKEN` nothing can be cancelled. If a canceled
+Tenant has a Subscription that isn't `cancelled`, every sweep then reports
+`billing_cancel_unconfigured` (one Sentry issue for all Tenants, since the cause
+is the same), and the cancel command says so and exits with code 2.
+
+### When a canceled Tenant cannot be deleted
+
+A canceled Tenant is [deleted after 30 days](tenant-lifecycle.md#daily-hard-deletion),
+and its `subscription` row with it. While that Subscription isn't `cancelled`
+(`authorized`, `paused`, `pending`), or an attempt is open, the Tenant is kept:
+deleting it would leave a card being charged with nothing here naming the
+`preapproval`. The daily task reports `billing_tenant_deletion_blocked`, one
+Sentry issue per Tenant, until the cause is fixed. The Privacy Policy's 30 days
+have passed, so **a person must fix it**. Later days add events to the same
+issue: an alert rule that only tells of new and regressed issues tells of it once,
+so leave it unresolved and look again until the Tenant is gone.
+
+1. Check that production has the access token, and set it if it doesn't. A
+   missing one is reported as `billing_cancel_unconfigured` when there is a
+   Subscription to cancel, but not when there is only an open attempt.
+2. If `sweep_task_failed` names `cancel-canceled-tenant-subscriptions` or
+   `settle-subscription-attempts`, its Mercado Pago status says why. A
+   `preapproval` Mercado Pago refuses to cancel can be cancelled in its panel,
+   and the next sweep stores that.
+3. The next daily run after the Subscription is `cancelled` and its attempts
+   are settled deletes the Tenant.
+
 ## Mercado Pago notifications
 
 `POST /api/webhooks/mercado-pago` receives the `subscription_preapproval`,

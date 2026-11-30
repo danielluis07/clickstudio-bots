@@ -17,7 +17,12 @@ import { organization, subscription, subscriptionCharge } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
-import { annotateError, logError, type Diagnostics } from "@/platform/diagnostics";
+import {
+  annotateError,
+  logError,
+  reportDiagnostic,
+  type Diagnostics,
+} from "@/platform/diagnostics";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
 import { createUnlimitedBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
@@ -650,9 +655,24 @@ export const createSubscriptions = ({
     // to cancel is retried, not dropped. Like `reconcile`, the first failure
     // ends the run and is rethrown, what the budget has no time for waits for
     // the next run, and the ones tried longest ago go first.
-    // Returns how many it cancelled.
+    // Without Mercado Pago configured it can cancel nothing, and reports that
+    // if there is something to cancel: once, since the cause is the same for
+    // all. Returns how many it cancelled.
     async cancelForCanceledTenants() {
-      if (!config) return 0;
+      const toCancel = and(
+        isNotNull(organization.canceledAt),
+        ne(subscription.status, cancelledStatus),
+      );
+      if (!config) {
+        const [waiting] = await db
+          .select({ id: subscription.id })
+          .from(subscription)
+          .innerJoin(organization, eq(organization.id, subscription.tenantId))
+          .where(toCancel)
+          .limit(1);
+        if (waiting) await reportDiagnostic(diagnostics, { kind: "billing_cancel_unconfigured" });
+        return 0;
+      }
       // Before they are read: one subscribed again since is left alone.
       const askedAt = clock.now();
       const due = await db
@@ -663,7 +683,7 @@ export const createSubscriptions = ({
         })
         .from(subscription)
         .innerJoin(organization, eq(organization.id, subscription.tenantId))
-        .where(and(isNotNull(organization.canceledAt), ne(subscription.status, cancelledStatus)))
+        .where(toCancel)
         .orderBy(sql`${subscription.reconciledAt} asc nulls first`, asc(subscription.id))
         .limit(reconcileBatch);
       return budget.each("cancel-canceled-tenant-subscriptions", due, {

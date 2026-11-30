@@ -37,6 +37,7 @@ try {
     { createWhatsAppGateway },
     { createBilling },
     { createMercadoPagoGateway },
+    { writeDiagnostic },
     { env },
   ] = await Promise.all([
     import("@/db"),
@@ -46,6 +47,7 @@ try {
     import("@/server/whatsapp"),
     import("@/modules/billing"),
     import("@/platform/mercado-pago"),
+    import("@/platform/diagnostics"),
     import("@/platform/env"),
   ]);
   const actor = await createUserRepository(db).findByEmail(adminEmail.trim().toLowerCase());
@@ -62,26 +64,35 @@ try {
     }
     // A canceled Tenant is never charged again (ADR 0012). The sweep retries
     // whatever Mercado Pago doesn't cancel now.
+    let unconfigured = false;
+    const accessToken = env.MERCADO_PAGO_ACCESS_TOKEN;
     const subscriptionCancelled =
       operation !== "cancel" ||
-      !env.MERCADO_PAGO_ACCESS_TOKEN ||
       (await createBilling({
         db,
         clock: systemClock,
         enabled: env.BILLING_ENABLED,
-        subscriptions: {
-          gateway: createMercadoPagoGateway({
-            accessToken: env.MERCADO_PAGO_ACCESS_TOKEN,
-          }),
-          appUrl: env.APP_URL,
+        subscriptions: accessToken
+          ? { gateway: createMercadoPagoGateway({ accessToken }), appUrl: env.APP_URL }
+          : null,
+        diagnostics: {
+          log: writeDiagnostic,
+          async alert(entry) {
+            writeDiagnostic(entry);
+            if (entry.kind === "billing_cancel_unconfigured") unconfigured = true;
+          },
         },
       })
         .cancelForCanceledTenants()
         .then(
-          () => true,
+          () => !unconfigured,
           () => false,
         ));
-    if (!subscriptionCancelled)
+    if (unconfigured)
+      console.error(
+        "Há assinatura a cancelar e MERCADO_PAGO_ACCESS_TOKEN não está configurado neste ambiente.",
+      );
+    else if (!subscriptionCancelled)
       console.error(
         "O cancelamento da assinatura no Mercado Pago falhou. A varredura tenta de novo a cada 30 minutos.",
       );
