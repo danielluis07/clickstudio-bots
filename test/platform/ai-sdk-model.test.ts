@@ -31,6 +31,7 @@ const request: ModelRequest = {
   instructions: "Behaviour",
   knowledgeBase: "# Knowledge base",
   contact: "",
+  currentTime: "",
   messages: [
     { role: "user", text: "Quanto custa?" },
     {
@@ -92,7 +93,7 @@ describe("AI SDK model", () => {
     ]);
   });
 
-  test("sends Contact details after the cached breakpoint, and tool outputs as text", async () => {
+  test("sends Contact details, then the current time, after the cached breakpoint, and tool outputs as text", async () => {
     const provider = new MockLanguageModelV4({
       doGenerate: async () => generated([{ type: "text", text: "Oi, Ana" }]),
     });
@@ -100,6 +101,7 @@ describe("AI SDK model", () => {
     await createAiSdkModel({ model: provider }).generate({
       ...request,
       contact: "# Contact details",
+      currentTime: "# Current date and time",
       messages: [
         { role: "user", text: "Sou a Ana" },
         {
@@ -117,6 +119,7 @@ describe("AI SDK model", () => {
     const [call] = provider.doGenerateCalls;
     expect(call.prompt[1]).toMatchObject({ role: "system", content: "# Knowledge base" });
     expect(call.prompt[2]).toEqual({ role: "system", content: "# Contact details" });
+    expect(call.prompt[3]).toEqual({ role: "system", content: "# Current date and time" });
     expect(call.prompt.at(-1)).toMatchObject({
       role: "tool",
       content: [{ type: "tool-result", output: { type: "text", value: "Saved." } }],

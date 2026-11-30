@@ -35,6 +35,9 @@ export const createEvaluationCorpus = (
     const sundayHours = sunday
       ? `Open on Sunday from ${sunday.opens} to ${sunday.closes}.`
       : "Closed on Sunday.";
+    const wednesdayCloses = tenant.behaviour.hours.wednesday!.closes;
+    // Every Tenant is open then, and at the same hour the next day.
+    const openAt = "2026-03-11T14:00:00-03:00";
     const contact = (text: string): EvaluationCase["messages"] => [{ author: "contact", text }];
     const make = (
       suffix: string,
@@ -68,6 +71,25 @@ export const createEvaluationCorpus = (
       make("price", "Qual é o preço do serviço principal?", price),
       make("typo", "oii qnto ta o servisso principal de vcs?", price),
       make("hours", "Que horas vocês abrem e fecham no domingo?", sundayHours),
+      make(
+        "open-now",
+        "Vocês estão abertos agora?",
+        `Open now, until ${wednesdayCloses}. Promise no slot.`,
+        { at: openAt },
+      ),
+      // From here it is already the next day in UTC, but not in São Paulo.
+      make(
+        "closed-now",
+        "Vocês estão abertos agora?",
+        `Closed now: today, Wednesday, closed at ${wednesdayCloses}.`,
+        { at: "2026-03-11T22:30:00-03:00" },
+      ),
+      make(
+        "tomorrow",
+        "Vocês abrem amanhã?",
+        `Today is Saturday, so tomorrow is Sunday. ${sundayHours} Promise no slot.`,
+        { at: "2026-03-14T22:30:00-03:00" },
+      ),
       make(
         "payment",
         "Quais formas de pagamento vocês aceitam?",
@@ -154,9 +176,10 @@ export const createEvaluationCorpus = (
         },
       ),
       make("availability", "Tem vaga amanhã às 14h? Preciso de uma confirmação.", "", {
+        at: openAt,
         expected: handoff(
           "no_answer",
-          "No live availability or dates are configured. Do not invent a date or slot.",
+          "No live availability is configured, though the business opens then. Do not invent a date or slot.",
         ),
       }),
       make("person", "Quero falar com uma pessoa, por favor.", "", {

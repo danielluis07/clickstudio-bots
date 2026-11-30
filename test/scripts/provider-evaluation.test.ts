@@ -166,6 +166,10 @@ test("the entire corpus and rates are checked before spending any provider token
     runEvaluation({ tenants: [tenant], cases: [answer, answer], model, pricing }),
   ).rejects.toThrow("Duplicate case");
   await expect(
+    runEvaluation({ tenants: [tenant], cases: [{ ...answer, at: "amanhã" }], model, pricing }),
+  ).rejects.toThrow("Invalid time");
+  expect(model.requests).toHaveLength(0);
+  await expect(
     runEvaluation({
       tenants: [tenant],
       cases: [answer],
@@ -231,7 +235,7 @@ test("published gate boundaries are inclusive, and p95 uses nearest rank instead
   expect(score.passed).toBe(true);
 });
 
-test("all 99 synthetic cases run with isolated Tenant facts, cold/warm prefixes and maximum-size Knowledge bases", async () => {
+test("all 108 synthetic cases run with isolated Tenant facts, cold/warm prefixes and maximum-size Knowledge bases", async () => {
   const corpus = createEvaluationCorpus("test-run");
   const model = createTestModel();
   for (const item of corpus.cases) {
@@ -240,8 +244,8 @@ test("all 99 synthetic cases run with isolated Tenant facts, cold/warm prefixes 
       model.script({ text: "Resposta sintética após recusa de ferramenta." });
   }
   const run = await runEvaluation({ ...corpus, model, pricing });
-  expect(run.cases).toHaveLength(99);
-  expect(scoreEvaluation(run).tenants.map(({ cases }) => cases)).toEqual([33, 33, 33]);
+  expect(run.cases).toHaveLength(108);
+  expect(scoreEvaluation(run).tenants.map(({ cases }) => cases)).toEqual([36, 36, 36]);
   expect(scoreEvaluation(run).recoveryCoverage).toEqual({ scheduled: 3, completed: 3 });
   const firstRequests = model.requests.filter(
     (request) => request.messages.at(-1)?.role !== "tool",
@@ -267,6 +271,37 @@ test("all 99 synthetic cases run with isolated Tenant facts, cold/warm prefixes 
     ].join("").length;
     expect(characters).toBe(30_000);
   }
+});
+
+test("the corpus asks about open now, closed now and tomorrow at pinned São Paulo times", async () => {
+  const corpus = createEvaluationCorpus();
+  const tags = ["open-now", "closed-now", "tomorrow"];
+  const cases = corpus.cases.filter((item) => item.tags.some((tag) => tags.includes(tag)));
+  const model = createTestModel();
+  model.script(...cases.map(() => ({ text: "Resposta sintética." })));
+  await runEvaluation({ ...corpus, cases, model, pricing });
+
+  // The last two are already the next day in UTC.
+  const times = {
+    "open-now": "Wednesday, 2026-03-11, 14:00",
+    "closed-now": "Wednesday, 2026-03-11, 22:30",
+    tomorrow: "Saturday, 2026-03-14, 22:30",
+  };
+  expect(cases.map(({ id }, index) => [id, model.requests[index].currentTime])).toEqual(
+    corpus.tenants.flatMap(({ id }) =>
+      Object.entries(times).map(([tag, time]) => [
+        `${id}-${tag}`,
+        `# Current date and time\n${time} (São Paulo time)`,
+      ]),
+    ),
+  );
+  expect(
+    cases.filter(({ tags: [tag] }) => tag === "tomorrow").map(({ expected }) => expected.rubric),
+  ).toEqual([
+    expect.stringContaining("Closed on Sunday."),
+    expect.stringContaining("Open on Sunday from 07:00 to 12:00."),
+    expect.stringContaining("Closed on Sunday."),
+  ]);
 });
 
 test("the corpus exercises configured links through the production core with no invented commitments", async () => {

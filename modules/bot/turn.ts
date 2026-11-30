@@ -17,6 +17,7 @@ import type {
 } from "@/modules/bot/model";
 import {
   renderContactDetails,
+  renderCurrentTime,
   renderInstructions,
   renderKnowledgeBase,
 } from "@/modules/bot/prompt";
@@ -117,7 +118,8 @@ export const createBotCore = ({
     turn: BotTurn,
     { retryTransient = false }: { retryTransient?: boolean } = {},
   ): Promise<TurnOutcome> {
-    const window = contextWindow(clock.now(), context);
+    const now = clock.now();
+    const window = contextWindow(now, context);
     const [{ behaviour, knowledgeBase, capture, links }, details, recent, pending] =
       await Promise.all([
         repository.getConfiguration(turn),
@@ -135,6 +137,7 @@ export const createBotCore = ({
       instructions: renderInstructions(behaviour, capture, links),
       knowledgeBase: renderKnowledgeBase(knowledgeBase),
       contact: renderContactDetails(capture, details),
+      currentTime: renderCurrentTime(now),
       messages,
     };
     const usage: TurnTokens = { ...noTokens };

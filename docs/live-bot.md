@@ -68,6 +68,25 @@ All unanswered texts are grouped into the current Contact turn, independently
 of the core's bounded historical replay. A burst cannot silently mark questions
 answered when they were omitted from the Model input.
 
+### Current date and time
+
+Each turn tells the Model the weekday, date and time in São Paulo, from the
+turn's `Clock`, so it can answer "vocês estão abertos agora?" or "abre amanhã?"
+([#282](https://github.com/danielluis07/clickstudio-bots/issues/282)):
+
+```text
+# Current date and time
+Tuesday, 2026-03-10, 09:00 (São Paulo time)
+```
+
+It is `ModelRequest.currentTime`, sent whether [Contact capture](contact-capture.md) is
+on or off. It follows the Contact details, after the prompt-cache breakpoint, so
+the tools, instructions and Knowledge base stay byte-identical between turns and
+the cache still hits. Every Model request of a turn carries the same time; a
+retried job reads it again. The policy tells the Model to use it only with the
+Business hours and the Knowledge base, and never to promise a slot. "Testar Bot"
+runs the same core, so it gets the block too.
+
 ### Bursts of messages
 
 People often send several short messages in a row

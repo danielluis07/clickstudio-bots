@@ -37,6 +37,9 @@ export type ModelRequest = {
   // The turn's Contact details, after the cached prefix because they differ
   // per Contact. Empty when there are none to send.
   contact: string;
+  // The turn's date and time in São Paulo, also after the cached prefix because
+  // it differs per turn. Empty only where no Bot turn is answered.
+  currentTime: string;
   messages: ModelMessage[];
 };
 

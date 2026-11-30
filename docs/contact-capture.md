@@ -49,7 +49,8 @@ server, whatever the provider checked:
 The capture choices go into the cached instructions. The turn's Contact
 details are sent separately, after the cached prefix, and list only the
 chosen fields. The phone number is never sent. With capture disabled, no
-Contact details are sent at all.
+Contact details are sent at all. The turn's
+[date and time](live-bot.md#current-date-and-time) follows them either way.
 
 ## Required details before a Handoff
 

@@ -5,11 +5,12 @@ import type { BehaviourSettings, BotSettings, KnowledgeBase } from "@/modules/bo
 import { weekdays, type BusinessHours } from "@/modules/bot/schedule";
 import { captureToolName, linkToolName } from "@/modules/bot/tools";
 import type { ContactDetailField, ContactDetails } from "@/modules/conversations";
+import { localClock, localDay, localParts } from "@/platform/time";
 
 // Instructions to the model are English; the Tenant's own content is quoted
 // as written, and the Bot replies to Contacts in pt-BR.
-// Both blocks must render identically for unchanged settings, or every turn
-// pays a cache write.
+// The instructions and the Knowledge base must render identically for unchanged
+// settings, or every turn pays a cache write.
 
 const tones: Record<BehaviourSettings["tone"], string> = {
   formal: "formal and polite",
@@ -20,6 +21,7 @@ const tones: Record<BehaviourSettings["tone"], string> = {
 const policy = `You are the Bot of the business described below. You reply to its Contacts, the people who message it on WhatsApp, in Brazilian Portuguese.
 
 - Answer only from the business profile and the Knowledge base. Never infer or invent prices, dates, availability, discounts, policies, bookings or payments they do not state, and never claim a booking or payment is confirmed.
+- Use the date and time under "Current date and time" only with the opening hours and the Knowledge base, such as to tell whether the business is open now, today or tomorrow. They say nothing about free slots: never promise a slot.
 - Media attachments are unavailable. For a message marked as an unsupported attachment, answer only if its caption alone suffices. Never claim to have seen or understood the media; if it is needed, call handoff with "no_answer".
 - When the answer is not there, or entries contradict each other, call the handoff tool with reason "no_answer". Do not first ask whether the Contact wants a person.
 - When a message mixes questions you can answer with ones you cannot, answer what you can and call handoff with "no_answer" for the rest, in the same reply.
@@ -118,6 +120,13 @@ export const renderKnowledgeBase = ({ faqs, sections }: KnowledgeBase) =>
     ...faqs.map(({ question, answer }) => `## Question: ${question.trim()}\n${answer.trim()}`),
     ...sections.map(({ title, body }) => `## ${title.trim()}\n${body.trim()}`),
   ].join("\n\n");
+
+// When the turn runs, outside the cached prefix: it differs on every turn.
+export const renderCurrentTime = (at: Date) =>
+  [
+    "# Current date and time",
+    `${capitalized(localParts(at).weekday)}, ${localDay(at)}, ${localClock(at)} (São Paulo time)`,
+  ].join("\n");
 
 // The turn's Contact, outside the cached prefix: only the chosen details, and
 // never the phone. Empty while capture is disabled.
