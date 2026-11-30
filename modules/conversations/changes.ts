@@ -8,6 +8,7 @@ import { withContactAdmission } from "@/modules/conversations/contact-deletion";
 // messages; a Member in the WhatsApp Business app changes outbound ones.
 export type MessageChange = {
   phone: string;
+  bsuid?: string | null;
   wamid: string;
   originalWamid: string;
   direction: "inbound" | "outbound";
@@ -24,6 +25,7 @@ export const recordMessageChange = (db: Database, route: ChannelRoute, change: M
     route,
     {
       phone: change.phone,
+      bsuid: change.bsuid,
       receivedAt: change.receivedAt,
       events: [change],
       occurredAt: (event) => event.changedAt,

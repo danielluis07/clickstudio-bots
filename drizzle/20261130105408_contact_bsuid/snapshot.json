@@ -1,0 +1,222 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "9b207187-2cd6-4f02-ab1d-987664efc395",
+  "prevIds": [
+    "40dc06c0-1436-42eb-af00-867178eb288b"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "contact",
+        "bsuid"
+      ],
+      "writes": [
+        "s|col|public.contact.bsuid",
+        "n|col|public.contact.bsuid",
+        "e|col|public.contact.bsuid"
+      ],
+      "reads": [
+        "n|tbl|public.contact",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "contact",
+        "bsuid_seen_at"
+      ],
+      "writes": [
+        "s|col|public.contact.bsuid_seen_at",
+        "n|col|public.contact.bsuid_seen_at",
+        "e|col|public.contact.bsuid_seen_at"
+      ],
+      "reads": [
+        "n|tbl|public.contact",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "inbox_event",
+        "contact_bsuid"
+      ],
+      "writes": [
+        "s|col|public.inbox_event.contact_bsuid",
+        "n|col|public.inbox_event.contact_bsuid",
+        "e|col|public.inbox_event.contact_bsuid"
+      ],
+      "reads": [
+        "n|tbl|public.inbox_event",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "contact",
+        "contact_tenant_id_bsuid_unique"
+      ],
+      "writes": [
+        "s|idx|public.contact_tenant_id_bsuid_unique",
+        "n|idx|public.contact_tenant_id_bsuid_unique",
+        "e|idx|public.contact_tenant_id_bsuid_unique",
+        "n|rel|public.contact_tenant_id_bsuid_unique"
+      ],
+      "reads": [
+        "n|tbl|public.contact",
+        "n|sch|public",
+        "n|col|public.contact.tenant_id",
+        "n|col|public.contact.bsuid"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "inbox_event",
+        "inbox_event_contact_bsuid_idx"
+      ],
+      "writes": [
+        "s|idx|public.inbox_event_contact_bsuid_idx",
+        "n|idx|public.inbox_event_contact_bsuid_idx",
+        "e|idx|public.inbox_event_contact_bsuid_idx",
+        "n|rel|public.inbox_event_contact_bsuid_idx"
+      ],
+      "reads": [
+        "n|tbl|public.inbox_event",
+        "n|sch|public",
+        "n|col|public.inbox_event.phone_number_id",
+        "n|col|public.inbox_event.contact_bsuid"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact",
+        "name": "bsuid",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact",
+        "name": "bsuid_seen_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inbox_event",
+        "name": "contact_bsuid",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "coalesce(\n        payload #>> '{value,messages,0,from_user_id}',\n        payload #>> '{value,messages,0,system,previous_user_id}',\n        payload #>> '{value,statuses,0,recipient_user_id}',\n        payload #>> '{value,message_echoes,0,to_user_id}',\n        payload #>> '{value,history,0,threads,0,context,user_id}',\n        payload #>> '{value,state_sync,0,contact,user_id}'\n      )",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact",
+        "name": "contact_tenant_id_bsuid_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "tenant_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "bsuid",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"bsuid\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inbox_event",
+        "name": "inbox_event_contact_bsuid_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "phone_number_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "contact_bsuid",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

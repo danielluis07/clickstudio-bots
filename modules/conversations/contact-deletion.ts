@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, max, or, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
 import {
   channel,
@@ -12,26 +12,37 @@ import {
   organization,
 } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
+import { lockBsuidContacts, storeBsuid } from "@/modules/conversations/contact-bsuid";
 import { recordMemberActivity, type TenantScope, isOwner, forbidden } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
 import { notifyInbox, type Notifier } from "@/platform/notifier";
 
-const contactAddressHash = (tenantId: string, phone: string) =>
-  createHash("sha256").update(`${tenantId}:${phone}`).digest("hex");
+// What Meta knows a Contact by. A phone is digits and a BSUID has a period, so
+// the two never hash alike.
+type ContactAddresses = { phone: string; bsuid?: string | null };
+
+const contactAddressHash = (tenantId: string, address: string) =>
+  createHash("sha256").update(`${tenantId}:${address}`).digest("hex");
+
+// Sorted, so every transaction locks the addresses it shares with another in
+// the same order (docs/locking.md).
+const contactAddressHashes = (tenantId: string, { phone, bsuid }: ContactAddresses) =>
+  [phone, ...(bsuid ? [bsuid] : [])].map((address) => contactAddressHash(tenantId, address)).sort();
 
 // All Contact creation and deletion uses this short transaction lock. A
 // job that began before deletion must either commit first and be deleted,
 // or read the committed barrier before it can file anything.
-const lockContact = async (tx: Transaction, tenantId: string, phone: string) => {
-  const addressHash = contactAddressHash(tenantId, phone);
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`contact:${addressHash}`}, 0))`,
-  );
+const lockContact = async (tx: Transaction, tenantId: string, addresses: ContactAddresses) => {
+  const hashes = contactAddressHashes(tenantId, addresses);
+  for (const addressHash of hashes)
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`contact:${addressHash}`}, 0))`,
+    );
   const [marker] = await tx
-    .select({ deletedAt: contactDeletion.deletedAt })
+    .select({ deletedAt: max(contactDeletion.deletedAt) })
     .from(contactDeletion)
     .where(
-      and(eq(contactDeletion.tenantId, tenantId), eq(contactDeletion.addressHash, addressHash)),
+      and(eq(contactDeletion.tenantId, tenantId), inArray(contactDeletion.addressHash, hashes)),
     );
   return marker?.deletedAt ?? null;
 };
@@ -94,6 +105,8 @@ export const withContactAdmission = <Event, Result>(
   route: ChannelRoute,
   input: {
     phone: string;
+    // Stored on the Contact with this phone, if the record leaves one.
+    bsuid?: string | null;
     receivedAt?: Date;
     events: Event[];
     occurredAt: (event: Event) => Date;
@@ -114,33 +127,54 @@ export const withContactAdmission = <Event, Result>(
       .where(eq(organization.id, route.tenantId))
       .for("share");
     if (!tenant || tenant.canceledAt) return null;
-    const deletedAt = await lockContact(tx, route.tenantId, input.phone);
+    const deletedAt = await lockContact(tx, route.tenantId, input);
     const events = input.events.filter(
       (event) => !predatesDeletion(deletedAt, input.occurredAt(event), input.receivedAt),
     );
     if (events.length === 0) return null;
-    return record({
+    const { phone, bsuid } = input;
+    const latest = new Date(Math.max(...events.map((event) => input.occurredAt(event).getTime())));
+    const seen = bsuid ? { tenantId: route.tenantId, phone, bsuid, seenAt: latest } : null;
+    if (seen) await lockBsuidContacts(tx, seen);
+    const result = await record({
       tx,
       events,
       addressHash: contactAddressHash(route.tenantId, input.phone),
       fileConversation: (profileName = null) =>
-        fileConversation(
-          tx,
-          route,
-          input.phone,
-          new Date(Math.max(...events.map((event) => input.occurredAt(event).getTime()))),
-          profileName,
-        ),
+        fileConversation(tx, route, phone, latest, profileName),
     });
+    if (seen) await storeBsuid(tx, seen);
+    return result;
   });
 
-// Raw Meta events about this address on the Tenant's Channel keep their row,
+// Stores the BSUID of an event that files nothing for its Contact, such as a
+// delivery status, on the Contact with its phone, creating none. Statuses come
+// often and a BSUID rarely changes, so one already stored takes no lock.
+export const recordContactBsuid = async (
+  db: Database,
+  route: ChannelRoute,
+  seen: { phone: string; bsuid: string; seenAt: Date; receivedAt?: Date },
+) => {
+  const [found] = await db
+    .select({ bsuid: contact.bsuid })
+    .from(contact)
+    .where(and(eq(contact.tenantId, route.tenantId), eq(contact.phone, seen.phone)));
+  if (!found || found.bsuid === seen.bsuid) return;
+  await withContactAdmission(
+    db,
+    route,
+    { ...seen, events: [seen], occurredAt: (event) => event.seenAt },
+    async () => null,
+  );
+};
+
+// Raw Meta events about either address on the Tenant's Channel keep their row,
 // so the dedupe key still makes a redelivery a no-op, but lose their content.
 // Unsettled ones settle now: a queued job, sweep or replay finds nothing to do.
 const eraseInboxEvents = async (
   tx: Transaction,
   tenantId: string,
-  phone: string,
+  { phone, bsuid }: ContactAddresses,
   erasedAt: Date,
 ) => {
   const events = and(
@@ -151,7 +185,7 @@ const eraseInboxEvents = async (
         .from(channel)
         .where(eq(channel.tenantId, tenantId)),
     ),
-    eq(inboxEvent.contactPhone, phone),
+    or(eq(inboxEvent.contactPhone, phone), bsuid ? eq(inboxEvent.contactBsuid, bsuid) : undefined),
   );
   await tx
     .update(inboxEvent)
@@ -169,6 +203,10 @@ const eraseInboxEvents = async (
     .where(events);
 };
 
+// An event may store another BSUID between reading a Contact's addresses and
+// locking them. Nothing has been written then, so the deletion starts again.
+const maxDeletionAttempts = 5;
+
 export const deleteContact = async ({
   db,
   scope,
@@ -183,20 +221,21 @@ export const deleteContact = async ({
   contactId: string;
 }) => {
   if (!isOwner(scope)) return forbidden;
-  const deleted = await db.transaction(async (tx) => {
+  const attempt = async (tx: Transaction) => {
     const [found] = await tx
-      .select({ phone: contact.phone })
+      .select({ phone: contact.phone, bsuid: contact.bsuid })
       .from(contact)
       .where(and(eq(contact.id, contactId), eq(contact.tenantId, scope.tenantId)));
     if (!found) return false;
-    await lockContact(tx, scope.tenantId, found.phone);
+    await lockContact(tx, scope.tenantId, found);
     // A competing deletion may have removed this id while we waited. Never
     // erase changes belonging to a fresh Contact at the same address.
     const [current] = await tx
-      .select({ id: contact.id })
+      .select({ bsuid: contact.bsuid })
       .from(contact)
       .where(and(eq(contact.id, contactId), eq(contact.tenantId, scope.tenantId)));
     if (!current) return false;
+    if (current.bsuid !== found.bsuid) return "changed" as const;
     const addressHash = contactAddressHash(scope.tenantId, found.phone);
     const wamids = tx
       .select({ wamid: message.wamid })
@@ -222,12 +261,18 @@ export const deleteContact = async ({
     const deletedAt = clock.now();
     await tx
       .insert(contactDeletion)
-      .values({ tenantId: scope.tenantId, addressHash, deletedAt })
+      .values(
+        contactAddressHashes(scope.tenantId, found).map((hash) => ({
+          tenantId: scope.tenantId,
+          addressHash: hash,
+          deletedAt,
+        })),
+      )
       .onConflictDoUpdate({
         target: [contactDeletion.tenantId, contactDeletion.addressHash],
         set: { deletedAt },
       });
-    await eraseInboxEvents(tx, scope.tenantId, found.phone, deletedAt);
+    await eraseInboxEvents(tx, scope.tenantId, found, deletedAt);
     // The entry keeps the Contact's id, which no longer resolves: nothing
     // in it identifies the person.
     await recordMemberActivity(tx, scope, {
@@ -236,7 +281,12 @@ export const deleteContact = async ({
       at: deletedAt,
     });
     return true;
-  });
+  };
+  let deleted: Awaited<ReturnType<typeof attempt>> = "changed";
+  for (let tries = 0; deleted === "changed"; tries++) {
+    if (tries === maxDeletionAttempts) throw new Error("Contact addresses kept changing");
+    deleted = await db.transaction(attempt);
+  }
   if (!deleted) return { ok: false as const, error: "not_found" as const };
   await notifyInbox(notifier, scope.tenantId, { contactId });
   return { ok: true as const };

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { botReplyUsage, conversation, handoffEvent, message } from "@/db/schema";
+import { botReplyUsage, contact, conversation, handoffEvent, message } from "@/db/schema";
 import {
   dailyContactReplyLimit,
   createBotActivation,
@@ -13,6 +13,7 @@ import {
 } from "@/modules/bot";
 import {
   createConversationRepository,
+  deleteContact,
   handOffAndNotify,
   hasUnansweredContactMessages,
   readBotEligibility,
@@ -392,5 +393,72 @@ suite("live turns on real Postgres", () => {
       owner: "team",
       handoffReason: "contact_cap_reached",
     });
+  });
+
+  test("events that swap BSUIDs between two Contacts never deadlock", async () => {
+    const { db, scope, route, clock } = await setup();
+    const phones = ["5511999990002", "5511999990003"] as const;
+    const bsuids = ["BR.swapA", "BR.swapB"] as const;
+    const start = clock.now().getTime();
+    const receive = (from: string, bsuid: string, step: number) =>
+      recordInboundTextMessage(db, route, {
+        wamid: crypto.randomUUID(),
+        from,
+        bsuid,
+        profileName: null,
+        text: "Oi",
+        sentAt: new Date(start + step * 1000),
+      });
+    for (let round = 0; round < 25; round++) {
+      const swapped = round % 2;
+      const results = await Promise.allSettled([
+        receive(phones[0], bsuids[swapped], round),
+        receive(phones[1], bsuids[1 - swapped], round),
+        receive(phones[0], bsuids[1 - swapped], round),
+        receive(phones[1], bsuids[swapped], round),
+      ]);
+      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
+    }
+    const stored = await db
+      .select({ bsuid: contact.bsuid })
+      .from(contact)
+      .where(eq(contact.tenantId, scope.tenantId));
+    const held = stored.flatMap(({ bsuid }) => bsuid ?? []);
+    expect(new Set(held).size).toBe(held.length);
+  });
+
+  test("deleting a Contact whose BSUID is changing erases it and never deadlocks", async () => {
+    const { db, scope, route, clock, dependencies } = await setup();
+    for (let round = 0; round < 15; round++) {
+      const phone = `55119888${String(round).padStart(5, "0")}`;
+      const receive = (bsuid: string, offset: number) =>
+        recordInboundTextMessage(db, route, {
+          wamid: crypto.randomUUID(),
+          from: phone,
+          bsuid,
+          profileName: null,
+          text: "Oi",
+          // Before the deletion, so none of them may survive it.
+          sentAt: new Date(clock.now().getTime() - 60_000 + offset),
+        });
+      await receive(`BR.old${round}`, 0);
+      const [found] = await db
+        .select({ id: contact.id })
+        .from(contact)
+        .where(eq(contact.phone, phone));
+      const results = await Promise.allSettled([
+        receive(`BR.mid${round}`, 1000),
+        deleteContact({
+          db,
+          scope,
+          clock,
+          notifier: dependencies.notifier,
+          contactId: found.id,
+        }),
+        receive(`BR.new${round}`, 2000),
+      ]);
+      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
+      expect(await db.select().from(contact).where(eq(contact.phone, phone))).toEqual([]);
+    }
   });
 });

@@ -155,6 +155,35 @@ takes. Storing the wamid, from a send's answer or an app echo, applies it. Early
 statuses whose wamid is never stored are dropped by the daily `prune-early-statuses`
 task after a day.
 
+### BSUID
+
+Meta sends a Contact's BSUID beside their phone number, and only the BSUID once
+they hide the number. The platform stores it on the Contact with that phone
+([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)), from these fields:
+
+| Event | BSUID |
+| --- | --- |
+| Message, edit or revoke | `messages[].from_user_id` |
+| App echo, or its edit or revoke | `message_echoes[].to_user_id` |
+| Delivery status | `statuses[].recipient_user_id` |
+| Imported history | `history[].threads[].context.user_id` |
+| App contact | `state_sync[].contact.user_id` |
+
+Only a message, an echo or imported history creates a Contact. The latest event
+decides, and a BSUID held by another Contact of the Tenant moves to the one with
+the phone. One that is not a country code, a period and letters or digits costs only the
+BSUID. Filing and answering still need a phone number, so an event with none is
+`unsupported_event`, as above.
+
+CI applies the migration in production before the new code serves ([ADR 0009](adr/0009-production-migrations-gate-the-vercel-promotion.md)). The migration
+rewrites `inbox_event` to add the generated `contact_bsuid`, and gives each
+existing Contact the BSUID of its latest raw event, which keeps it for 30 days.
+A Contact who writes between the migration and the promotion gets theirs from
+their next event.
+
+The App Dashboard's webhook test can send messages and statuses with a hidden
+number, a BSUID or both.
+
 ### Message order
 
 A Conversation shows its messages by `sent_at`, then by insertion (`id`, a

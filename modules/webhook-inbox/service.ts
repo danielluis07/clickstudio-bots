@@ -9,6 +9,7 @@ import {
 } from "@/modules/channels";
 import {
   recordAppContact,
+  recordContactBsuid,
   recordImportedHistory,
   recordInboundMessage,
   recordMessageChange,
@@ -25,6 +26,7 @@ import {
   readMessageChange,
   readMessageEcho,
   readMessageStatus,
+  readStatusRecipient,
   readWabaId,
 } from "@/modules/webhook-inbox/event-readers";
 import { splitDelivery } from "@/modules/webhook-inbox/split-delivery";
@@ -110,7 +112,12 @@ export const createWebhookInbox = ({
         conversationId: await recordInboundMessage(db, route, { ...inbound, receivedAt }, alerts),
       };
     const statusUpdate = readMessageStatus(payload);
-    if (statusUpdate)
+    if (statusUpdate) {
+      // A transaction of its own, since the Contact's locks come before those a
+      // status holds (docs/locking.md), and first, so a retry after it fails
+      // still announces the Alerts the status raises.
+      const recipient = readStatusRecipient(payload);
+      if (recipient) await recordContactBsuid(db, route, { ...recipient, receivedAt });
       return {
         conversationId: await recordMessageStatus(
           db,
@@ -119,6 +126,7 @@ export const createWebhookInbox = ({
           alerts,
         ),
       };
+    }
     const echo = readMessageEcho(payload);
     if (echo)
       return (

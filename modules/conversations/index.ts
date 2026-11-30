@@ -32,6 +32,7 @@ export {
 export {
   createContactDeletion,
   deleteContact,
+  recordContactBsuid,
   type ContactDeletion,
 } from "@/modules/conversations/contact-deletion";
 export {

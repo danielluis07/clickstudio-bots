@@ -22,6 +22,10 @@ const textSchema = z.object({ body: z.string() });
 const notInGroup = { group_id: z.never().optional() };
 
 const waIdSchema = z.string().regex(/^\d{1,20}$/);
+// Meta's business-scoped user id (ADR 0013). Beside a phone it only adds to what
+// is stored, so one of another shape costs the BSUID and never the event.
+const bsuidSchema = z.string().regex(/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/);
+const optionalBsuidSchema = bsuidSchema.optional().catch(undefined);
 const recipientIdSchema = z
   .string()
   .regex(/^\+?\d{1,20}$/)
@@ -45,6 +49,7 @@ const inboundMessageEventSchema = z.object({
     messages: z.tuple([
       z.looseObject({
         from: waIdSchema,
+        from_user_id: optionalBsuidSchema,
         id: z.string().min(1),
         timestamp: timestampSchema,
         type: z.string().min(1),
@@ -86,6 +91,7 @@ export const readInboundMessage = (payload: unknown): InboundMessage | null => {
   return {
     wamid: inbound.id,
     from: inbound.from,
+    bsuid: inbound.from_user_id ?? null,
     profileName: sender?.profile.name ?? null,
     ...content,
     sentAt: inbound.timestamp,
@@ -121,6 +127,28 @@ export const readMessageStatus = (payload: unknown): MessageStatusUpdate | null 
   };
 };
 
+const statusRecipientSchema = z.object({
+  field: z.literal("messages"),
+  value: z.object({
+    statuses: z.tuple([
+      z.object({
+        timestamp: timestampSchema,
+        recipient_id: recipientIdSchema,
+        recipient_user_id: bsuidSchema,
+      }),
+    ]),
+  }),
+});
+
+// Whom a delivery status says the message went to, when it names them both by
+// phone and by BSUID. Read apart from the status, which needs neither.
+export const readStatusRecipient = (payload: unknown) => {
+  const parsed = statusRecipientSchema.safeParse(payload);
+  if (!parsed.success) return null;
+  const [{ recipient_id: phone, recipient_user_id: bsuid, timestamp }] = parsed.data.value.statuses;
+  return { phone, bsuid, seenAt: timestamp };
+};
+
 const messageEchoEventSchema = z.object({
   field: z.literal("smb_message_echoes"),
   value: z.object({
@@ -128,6 +156,7 @@ const messageEchoEventSchema = z.object({
       z.looseObject({
         // Meta's reference shows the recipient both with and without "+".
         to: recipientIdSchema,
+        to_user_id: optionalBsuidSchema,
         id: z.string().min(1),
         timestamp: timestampSchema,
         type: z.string().min(1),
@@ -146,7 +175,15 @@ export const readMessageEcho = (payload: unknown): MessageEcho | null => {
   if (!parsed.success) return null;
   const [echo] = parsed.data.value.message_echoes;
   const content = readContent(echo);
-  return content && { wamid: echo.id, to: echo.to, ...content, sentAt: echo.timestamp };
+  return (
+    content && {
+      wamid: echo.id,
+      to: echo.to,
+      bsuid: echo.to_user_id ?? null,
+      ...content,
+      sentAt: echo.timestamp,
+    }
+  );
 };
 
 const changeEnvelope = { id: z.string().min(1), timestamp: timestampSchema, ...notInGroup };
@@ -173,23 +210,31 @@ const messageChangeEventSchema = z.union([
   z
     .object({
       field: z.literal("messages"),
-      value: z.object({ messages: z.tuple([changeSchema.and(z.object({ from: waIdSchema }))]) }),
+      value: z.object({
+        messages: z.tuple([
+          changeSchema.and(z.object({ from: waIdSchema, from_user_id: optionalBsuidSchema })),
+        ]),
+      }),
     })
     .transform(({ value }) => ({
       direction: "inbound" as const,
       phone: value.messages[0].from,
+      bsuid: value.messages[0].from_user_id ?? null,
       change: value.messages[0],
     })),
   z
     .object({
       field: z.literal("smb_message_echoes"),
       value: z.object({
-        message_echoes: z.tuple([changeSchema.and(z.object({ to: recipientIdSchema }))]),
+        message_echoes: z.tuple([
+          changeSchema.and(z.object({ to: recipientIdSchema, to_user_id: optionalBsuidSchema })),
+        ]),
       }),
     })
     .transform(({ value }) => ({
       direction: "outbound" as const,
       phone: value.message_echoes[0].to,
+      bsuid: value.message_echoes[0].to_user_id ?? null,
       change: value.message_echoes[0],
     })),
 ]);
@@ -199,8 +244,8 @@ const messageChangeEventSchema = z.union([
 export const readMessageChange = (payload: unknown): MessageChange | null => {
   const parsed = messageChangeEventSchema.safeParse(payload);
   if (!parsed.success) return null;
-  const { direction, phone, change } = parsed.data;
-  const event = { wamid: change.id, direction, phone, changedAt: change.timestamp };
+  const { direction, phone, bsuid, change } = parsed.data;
+  const event = { wamid: change.id, direction, phone, bsuid, changedAt: change.timestamp };
   return change.type === "edit"
     ? {
         ...event,
@@ -247,7 +292,13 @@ const historyEventSchema = z.object({
         z
           .object({
             // A thread's id is the Contact's wa_id; groups are not threads with a Contact.
-            threads: z.tuple([z.object({ id: waIdSchema, messages: z.array(z.unknown()) })]),
+            threads: z.tuple([
+              z.object({
+                id: waIdSchema,
+                context: z.object({ user_id: optionalBsuidSchema }).optional().catch(undefined),
+                messages: z.array(z.unknown()),
+              }),
+            ]),
           })
           .transform(({ threads: [thread] }) => ({ declined: false as const, thread })),
       ]),
@@ -264,11 +315,12 @@ export const readHistory = (
   if (!parsed.success) return null;
   const [history] = parsed.data.value.history;
   if (history.declined) return history;
-  const { id: phone, messages } = history.thread;
+  const { id: phone, context: identity, messages } = history.thread;
   return {
     declined: false,
     history: {
       phone,
+      bsuid: identity?.user_id ?? null,
       messages: messages.flatMap((candidate) => {
         const parsedMessage = historyMessageSchema.safeParse(candidate);
         if (!parsedMessage.success) return [];
@@ -299,6 +351,7 @@ const appContactEventSchema = z.object({
           action: z.literal("add"),
           contact: z.object({
             phone_number: z.string(),
+            user_id: optionalBsuidSchema,
             full_name: z.string().optional(),
             first_name: z.string().optional(),
           }),
@@ -307,7 +360,7 @@ const appContactEventSchema = z.object({
         z.object({
           type: z.literal("contact"),
           action: z.literal("remove"),
-          contact: z.object({ phone_number: z.string() }),
+          contact: z.object({ phone_number: z.string(), user_id: optionalBsuidSchema }),
           metadata: z.object({ timestamp: timestampSchema }),
         }),
       ]),
@@ -327,7 +380,12 @@ export const readAppContact = (payload: unknown): AppContact | null => {
     change.action === "add"
       ? (change.contact.full_name ?? change.contact.first_name)?.trim() || null
       : null;
-  return { phone: phone.data, name, changedAt: change.metadata.timestamp };
+  return {
+    phone: phone.data,
+    bsuid: change.contact.user_id ?? null,
+    name,
+    changedAt: change.metadata.timestamp,
+  };
 };
 
 // A message or echo the product ignores on purpose, whoever it is from: it

@@ -19,6 +19,7 @@ export type MessageEcho = Pick<InboundMessage, "type" | "text"> & {
   wamid: string;
   // The Contact's wa_id.
   to: string;
+  bsuid?: string | null;
   sentAt: Date;
   receivedAt?: Date;
 };
@@ -144,6 +145,7 @@ export const recordMessageEcho = (db: Database, route: ChannelRoute, echo: Messa
       route,
       {
         phone: echo.to,
+        bsuid: echo.bsuid,
         receivedAt: echo.receivedAt,
         events: [echo],
         occurredAt: (event) => event.sentAt,
