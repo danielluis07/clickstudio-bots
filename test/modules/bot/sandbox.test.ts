@@ -483,6 +483,9 @@ test("sandbox captures return to the browser and never reach production Contacts
   });
 
   expect(model.requests[1].contact).toContain("Name: Bia");
+  expect(model.requests[1].now).toBe(
+    "# Current date and time\nThursday, 2026-10-22, 12:00 (São Paulo time)",
+  );
   expect(second).toMatchObject({
     ok: true,
     outcome: {

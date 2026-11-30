@@ -6,6 +6,7 @@ const request = {
   instructions: "Reply OK.",
   knowledgeBase: "Synthetic test.",
   contact: "",
+  now: "",
   messages: [{ role: "user" as const, text: "OK?" }],
 };
 

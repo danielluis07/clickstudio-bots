@@ -23,6 +23,8 @@ export type EvaluationCase = {
   messages: Pick<ContextMessage, "author" | "text">[];
   knowledgeBase?: KnowledgeBase;
   links?: LinkSettings;
+  // ISO instant the case is asked at; the time of the run when left out.
+  at?: string;
   toolRefusalProbe?: boolean;
   expected: { handoff: HandoffReason | null; answerable: boolean; rubric: string };
 };

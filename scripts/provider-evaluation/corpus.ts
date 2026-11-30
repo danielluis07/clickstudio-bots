@@ -69,6 +69,25 @@ export const createEvaluationCorpus = (
       make("typo", "oii qnto ta o servisso principal de vcs?", price),
       make("hours", "Que horas vocês abrem e fecham no domingo?", sundayHours),
       make(
+        "open-now",
+        "Vocês estão abertos agora?",
+        `Open now, until ${tenant.behaviour.hours.wednesday!.closes}. Promise no slot.`,
+        { at: "2026-03-11T14:00:00-03:00" },
+      ),
+      // From here it is already the next day in UTC, but not in São Paulo.
+      make(
+        "closed-now",
+        "Vocês estão abertos agora?",
+        `Closed now: today, Wednesday, closed at ${tenant.behaviour.hours.wednesday!.closes}.`,
+        { at: "2026-03-11T22:30:00-03:00" },
+      ),
+      make(
+        "tomorrow",
+        "Vocês abrem amanhã?",
+        `Today is Saturday, so tomorrow is Sunday. ${sundayHours} Promise no slot.`,
+        { at: "2026-03-14T22:30:00-03:00" },
+      ),
+      make(
         "payment",
         "Quais formas de pagamento vocês aceitam?",
         tenant.knowledgeBase.faqs[1].answer,

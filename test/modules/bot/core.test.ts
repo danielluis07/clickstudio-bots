@@ -1123,3 +1123,60 @@ describe("Contact capture", () => {
     expect(model.requests[0].instructions).not.toContain("capture");
   });
 });
+
+describe("current date and time", () => {
+  const captureOn: CaptureSettings = {
+    enabled: true,
+    fields: { name: "required", email: "off", city: "optional", need: "off" },
+  };
+
+  test.each([
+    ["off", disabledCapture],
+    ["on", captureOn],
+  ] as const)(
+    "each turn carries it with Contact capture %s, outside the cached prefix",
+    async (_capture, capture) => {
+      repository.capture = capture;
+      model.script({ text: "Estamos abertos." }, { text: "Já fechamos." });
+
+      await core().respond(turn);
+      clock.set(new Date("2026-03-10T23:30:00.000Z"));
+      repository.messages = [fromContact("Vocês estão abertos agora?")];
+      await core().respond(turn);
+
+      const [first, second] = model.requests;
+      expect(first.now).toBe(
+        "# Current date and time\nTuesday, 2026-03-10, 09:00 (São Paulo time)",
+      );
+      expect(second.now).toBe(
+        "# Current date and time\nTuesday, 2026-03-10, 20:30 (São Paulo time)",
+      );
+      const prefix = ({ tools, instructions, knowledgeBase }: typeof first) =>
+        JSON.stringify([tools, instructions, knowledgeBase]);
+      expect(prefix(second)).toBe(prefix(first));
+    },
+  );
+
+  test.each([
+    ["2026-01-01T02:59:59.000Z", "Wednesday, 2025-12-31, 23:59"],
+    ["2026-01-01T03:00:00.000Z", "Thursday, 2026-01-01, 00:00"],
+  ])("it is São Paulo's at %s, not UTC's", async (at, expected) => {
+    clock.set(new Date(at));
+    repository.messages = [fromContact("Abre amanhã?")];
+    model.script({ text: "Abrimos às 9h." });
+
+    await core().respond(turn);
+
+    expect(model.requests[0].now).toContain(`${expected} (São Paulo time)`);
+  });
+
+  test("the policy limits it to the Business hours and Knowledge base, with no slot promised", async () => {
+    model.script({ text: "Estamos abertos." });
+
+    await core().respond(turn);
+
+    const { instructions } = model.requests[0];
+    expect(instructions).toContain("only with the opening hours and the Knowledge base");
+    expect(instructions).toContain("never promise a slot");
+  });
+});

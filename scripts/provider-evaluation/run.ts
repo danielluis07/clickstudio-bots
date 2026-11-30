@@ -43,6 +43,7 @@ export const runEvaluation = async ({
     if (caseIds.has(item.id)) throw new Error(`Duplicate case: ${item.id}`);
     if (item.messages.at(-1)?.author !== "contact")
       throw new Error(`Case must end with a Contact message: ${item.id}`);
+    if (item.at && Number.isNaN(Date.parse(item.at))) throw new Error(`Invalid time: ${item.id}`);
     caseIds.add(item.id);
   }
   const rates = [
@@ -57,7 +58,7 @@ export const runEvaluation = async ({
   for (const item of cases) {
     const tenant = tenants.find(({ id }) => id === item.tenantId);
     if (!tenant) throw new Error(`Unknown synthetic Tenant: ${item.tenantId}`);
-    const at = new Date();
+    const at = item.at ? new Date(item.at) : new Date();
     const attempts: EvaluationRun["cases"][number]["attempts"] = [];
     const observed = observeModel(model, attempts);
     let injectedRefusal: ModelToolCall | null = null;

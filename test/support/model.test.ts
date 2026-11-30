@@ -8,6 +8,7 @@ const request = (...messages: ModelMessage[]): ModelRequest => ({
   instructions: "Behaviour",
   knowledgeBase: "# Knowledge base",
   contact: "",
+  now: "",
   messages,
 });
 

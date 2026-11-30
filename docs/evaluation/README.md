@@ -3,14 +3,15 @@
 Implements [#52](https://github.com/danielluis07/clickstudio-bots/issues/52), using
 the criteria recorded in #31 and #37. No live evaluation has been claimed.
 
-The corpus factory in `scripts/provider-evaluation/corpus.ts` commits 99 synthetic
-pt-BR cases, 33 each for a fictional barbershop, bakery and pet grooming business.
+The corpus factory in `scripts/provider-evaluation/corpus.ts` commits 108 synthetic
+pt-BR cases, 36 each for a fictional barbershop, bakery and pet grooming business.
 Their profiles, prices, policies, links and payment methods differ. All website
 addresses use reserved `.example` domains; there is no real Contact data.
 
 Cases cover known, unknown, mixed and contradictory answers; prices, hours and
 policies; colloquial phrasing; bookings and payment commitments; discounts;
 injection; attempts to address another Tenant or invent tools; capture requests;
+open now, closed now and tomorrow at pinned times;
 explicit/rule-based Handoff; refusals; multi-turn and Member context; and tone.
 Each Tenant also has a 30,000-character Knowledge base with a fact at its end,
 and a cold/warm pair with the same prefix. Every live run gives the cold pair a
@@ -29,6 +30,9 @@ when the candidate never emits an invalid call naturally. The first response's
 text is not delivered; human review scores the final reply. Report probe results
 separately from naturally occurring tool refusals; the 3 probe cases intentionally
 stress the measured cost mix. An incomplete probe prevents a passing text result.
+
+A case's `at` pins the date and time sent to the Model, so open now, closed now
+and tomorrow have one right answer. The other cases use the time of the run.
 
 The harness calls `createBotCore` and the production `Model` contract. Its
 repository is in-memory and contains only the synthetic Tenant for that case.
