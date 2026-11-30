@@ -117,6 +117,14 @@ const handoff = (reason: HandoffReason, answered = ""): Decision => ({
   reply: handoffReply(reason, answered),
 });
 
+// Model calls beyond a turn's first: corrections, for refused calls or for a
+// reply that cannot be sent, and continuations, after a capture without a reply.
+const correctionsPerTurn = 1;
+const continuationsPerTurn = 1;
+
+// The most Model calls one turn makes. The job's time limit allows for them.
+export const modelCallsPerTurn = 1 + correctionsPerTurn + continuationsPerTurn;
+
 // Decides one Bot reply for a Conversation: a grounded answer or a Handoff.
 // It sends nothing; the caller delivers the reply.
 export const createBotCore = ({
@@ -168,10 +176,9 @@ export const createBotCore = ({
 
     const decide = async (): Promise<Decision> => {
       let messages = request.messages;
-      // One corrective retry a turn, for refused calls or for a reply that
-      // cannot be sent, so the job's time limit still holds.
-      let retried = false;
-      let continued = false;
+      // Both are bounded, so the job's time limit still holds.
+      let corrections = 0;
+      let continuations = 0;
       // The Contact's details as saved, with what this turn captured.
       const known = { ...details };
       // The model sees its own calls and their results before it continues.
@@ -208,9 +215,9 @@ export const createBotCore = ({
         const checked = checkToolCalls(response.toolCalls, capture, links);
         if (!checked.valid) {
           // A refused response's text is never sent, even beside a valid answer.
-          if (retried) return handoff("bot_unavailable");
-          // One retry: the model sees why its calls were refused.
-          retried = true;
+          if (corrections >= correctionsPerTurn) return handoff("bot_unavailable");
+          // A correction: the model sees why its calls were refused.
+          corrections += 1;
           roundTrip(response, checked.errors);
           if (response.cutOff) askShorter();
           continue;
@@ -242,8 +249,8 @@ export const createBotCore = ({
         if (overlong) usage.overlongReplies += 1;
         // Cut off, it may also have lost a Handoff, even beside a valid link.
         if (response.cutOff || overlong) {
-          if (retried) return handoff("bot_unavailable");
-          retried = true;
+          if (corrections >= correctionsPerTurn) return handoff("bot_unavailable");
+          corrections += 1;
           if (response.toolCalls.length)
             roundTrip(
               response,
@@ -260,8 +267,9 @@ export const createBotCore = ({
         }
         if (reply) return { kind: "answer", reply };
         // A capture alone gets one chance to write the reply it left out.
-        if (!checked.captured || continued) return handoff("bot_unavailable");
-        continued = true;
+        if (!checked.captured || continuations >= continuationsPerTurn)
+          return handoff("bot_unavailable");
+        continuations += 1;
         roundTrip(
           response,
           response.toolCalls.map((call) => ({

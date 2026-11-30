@@ -27,6 +27,7 @@ export {
   type BotJobQueue,
   type BurstWait,
 } from "@/modules/bot/live";
+export { sendRetryDelaysMs } from "@/modules/bot/live-send";
 export {
   createReplyGate,
   type BotAllowance,
@@ -80,6 +81,7 @@ export {
 export type { HandoffReason, ModelHandoffReason } from "@/modules/bot/tools";
 export {
   createBotCore,
+  modelCallsPerTurn,
   splitTokens,
   type BotCore,
   type TurnDecision,

@@ -91,9 +91,12 @@ const isTransient = (error: unknown) =>
     error.name === "AbortError" ||
     (error as { isRetryable?: unknown }).isRetryable === true);
 
+// How long one Model call may take. Part of a Bot turn's worst case (#305).
+export const modelTimeoutMs = 10_000;
+
 export const createAiSdkModel = ({
   model,
-  timeoutMs = 10_000,
+  timeoutMs = modelTimeoutMs,
   maxOutputTokens = 1_024,
   providerOptions,
 }: {

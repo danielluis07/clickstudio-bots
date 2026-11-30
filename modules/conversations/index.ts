@@ -12,6 +12,7 @@ export {
   type AlertPreferences,
   type MemberAlertPreferences,
 } from "@/modules/conversations/alert-preferences";
+export { botLeaseMs } from "@/modules/conversations/bot-lease";
 export {
   listStrandedBotConversations,
   recoverStaleBotTurns,
