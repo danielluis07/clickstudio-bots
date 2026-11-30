@@ -63,6 +63,7 @@ export const handoffReasons = [
   "contact_request",
   "handoff_topic",
   "bot_unavailable",
+  "reply_undelivered",
   "allowance_exhausted",
   "contact_cap_reached",
   "claimed",

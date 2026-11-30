@@ -42,6 +42,7 @@ waiting Conversations.
 | `contact_request` | O contato pediu atendimento | Model Handoff |
 | `handoff_topic` | Regra do negócio | Model Handoff |
 | `bot_unavailable` | Bot indisponível | Provider, sender or uncertain send failure |
+| `reply_undelivered` | Resposta não entregue | Meta accepted a Bot reply and later reported it as failed ([Undelivered replies](#undelivered-replies)) |
 | `allowance_exhausted` | Limite de respostas atingido | Allowance hook refused |
 | `contact_cap_reached` | Limite diário do contato atingido | [Daily cap per Contact](bot-reply-allowance.md#daily-cap-per-contact) reached |
 | `claimed` | Assumida por um membro | **Assumir** |
@@ -54,7 +55,7 @@ declared as a type-checked subset of it.
 
 Every Handoff is written by `handOff` in `modules/conversations/handoff.ts`:
 **Assumir**, dashboard replies, app echoes, the live turn's Model Handoff in its
-reservation, failed sends and the reply gate's system Handoffs. It only moves a
+reservation, failed sends, failed deliveries and the reply gate's system Handoffs. It only moves a
 Bot-owned Conversation. A live turn passes its lease token, so a turn whose
 lease expired cannot hand off. Callers inside a transaction notify the inbox
 after they commit; others use `handOffAndNotify`, which notifies only when the
@@ -67,7 +68,7 @@ in the same transaction ([ADR 0010](adr/0010-alerts-stored-per-member-and-writte
 
 A Bot-initiated Handoff sends its short notice to the Contact through the
 normal reservation and send gates. System Handoffs (`bot_unavailable`,
-`allowance_exhausted`, `contact_cap_reached`) send nothing.
+`reply_undelivered`, `allowance_exhausted`, `contact_cap_reached`) send nothing.
 
 The unavailability notice ("No momento não consigo responder, vou chamar
 alguém da equipe.") is sent once per outage
@@ -79,7 +80,7 @@ as `bot_unavailable` without storing a reply, so no Bot reply is spent, and
 the turn's Contact messages stay unanswered for the next return. The notice
 is sent again only after a turn reserves any other reply, a Member acts
 (**Assumir**, a dashboard or app reply, **Devolver ao Bot**, **Resolvida**), or
-the notice's own send fails.
+the notice's own send or delivery fails.
 
 ## Taking over
 
@@ -106,6 +107,40 @@ keeps showing **Bot** until the next turn or the
 nothing meanwhile, because the pending row
 blocks every retry. A Conversation row lock serializes echo filing with the
 send's outcome.
+
+## Undelivered replies
+
+Issue: [#284](https://github.com/danielluis07/clickstudio-bots/issues/284).
+
+Meta accepts a message first and reports later whether it was delivered. A
+`failed` status for a Bot reply hands the Conversation off as
+`reply_undelivered`, with a Handoff Alert, in the transaction that marks the
+reply failed (`handOffUndelivered`, `modules/conversations/undelivered.ts`).
+
+- **Once per reply.** Only the status that moves the reply to `failed` hands
+  off. A redelivered one changes nothing, even after a Member marked the
+  Conversation **Resolvida**.
+- **Whenever it arrives.** A `failed` status processed before the reply's
+  wamid is stored, kept as an early status or put on the row of the reply's own
+  echo, hands off when the wamid is stored.
+- **Already with the team.** The Conversation keeps its reason, its return on
+  the Contact's message if it has one, and raises no second Alert. A failed
+  Handoff notice is this case.
+- **Nothing is resent.** The reply still counts toward the
+  [allowance](bot-reply-allowance.md), since Meta accepted it.
+- **It stays with the team** when the Contact writes again, unlike
+  `bot_unavailable`: a blocked or unpaid account would fail the Bot's next
+  reply as well. Only a Member, or a quiet service window, returns it.
+- **Every error code hands off**, even those that would fail a Member's reply
+  from the dashboard too (131047, window closed; 131026, number cannot
+  receive). The team can still use the app or another channel, and the thread
+  shows Meta's code.
+- **The Channel's health does not change**, not even for 131031 or 131042. Meta
+  reports a ban or restriction as an `account_update`, and its end too. A
+  message's error code has no end, so it could leave the Channel unhealthy
+  for good ([Channel health](whatsapp-setup.md#channel-health)).
+- **A dashboard reply** that Meta reports as failed changes only its own
+  status, **Não enviada** in the thread.
 
 ## Resuming
 
@@ -187,7 +222,8 @@ may be set in any state.
 `unavailable_notice_sent` is not part of the state either. It is true while
 the Bot's latest reservation was its unavailability notice and no Member has
 acted since, and may be set in any state. Reservation writes it: true for the
-notice, false for any other reply. A failed send (`failPending`), a Member's
+notice, false for any other reply. A failed send (`failPending`), a failed
+delivery of the Bot's latest reply (`handOffUndelivered`), a Member's
 Handoff and a Member's return set it false; the automatic returns leave it.
 While it is true, a turn that would send the notice again hands off as
 `bot_unavailable` instead (see
@@ -242,6 +278,7 @@ It also records one [Handoff event](#handoff-events) in the same transaction.
 | The Bot's turn: the Model hands off, or its unavailability notice | `no_answer`, `contact_request`, `handoff_topic`, `bot_unavailable` | `reserve`, `bot-reservation.ts`, in the reservation that stores the notice, or that withholds a repeated unavailability notice |
 | The Bot's turn: the reply gate, under the turn's lease | `allowance_exhausted`, `contact_cap_reached`, `bot_unavailable` | `handOff` on `LiveBotTurn` (`handOffAndNotify` with the lease token), `bot-turns.ts` |
 | The Bot's turn: a failed send, or a pending reply left without a wamid by an earlier turn | `bot_unavailable` | `failPending`, `bot-reservation.ts` |
+| Meta: a `failed` status for a Bot reply | `reply_undelivered` | `handOffUndelivered`, `undelivered.ts`, from `recordMessageStatus`, or from `recordSentWamid` when the status arrived before the wamid was stored |
 | The sweep: a pending reply stranded by an expired lease | `bot_unavailable` | `failPending` from `recoverStaleBotTurns`, `bot-recovery.ts` |
 
 Applied to a Conversation in **Team** or **Team, returns on the Contact's

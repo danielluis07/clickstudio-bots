@@ -73,7 +73,8 @@ without the usual extra tool round trip.
 The pending reason is cleared by any Handoff (the Bot's, a system one or a
 Member's, such as **Assumir** or a reply), by **Resolvida** and by
 **Devolver ao Bot**. A request whose send fails hands off as
-`bot_unavailable`, which clears it too.
+`bot_unavailable`, and one Meta later reports as undelivered as
+`reply_undelivered`. Both clear it too.
 
 These are the uncertain cases, each covered by a core test:
 

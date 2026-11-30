@@ -1,13 +1,16 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
-import { conversation, message } from "@/db/schema";
+import { message } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
 import type { TenantScope } from "@/modules/tenancy";
 import { withContactAdmission } from "@/modules/conversations/contact-deletion";
+import { lockConversation } from "@/modules/conversations/conversation-lock";
 import { handOff } from "@/modules/conversations/handoff";
 import type { InboundMessage } from "@/modules/conversations/inbound";
 import { applyEarlyStatus } from "@/modules/conversations/statuses";
+import { handOffUndelivered } from "@/modules/conversations/undelivered";
 import { lockWamid } from "@/modules/conversations/wamid-lock";
+import type { AlertPing } from "@/platform/notifier";
 
 // A message a Member sent from the WhatsApp Business app or a companion
 // device, which coexistence echoes to the platform. Media keeps only its kind
@@ -27,14 +30,6 @@ export type EchoClassification = {
   echo: "app_reply" | "own_echo";
   conversationId: string;
 };
-
-// Serialises a Conversation's echo filing with its Bot reply's outcome.
-const lockConversation = (tx: Transaction, tenantId: string, conversationId: string) =>
-  tx
-    .select({ id: conversation.id })
-    .from(conversation)
-    .where(and(eq(conversation.id, conversationId), eq(conversation.tenantId, tenantId)))
-    .for("update");
 
 // Settles the app echoes filed while the Bot's reply awaited its wamid. Those
 // still standing once the reply has its wamid were a Member's app replies.
@@ -61,6 +56,9 @@ export const resolveUnresolvedEchoes = async (
 // Gives the Tenant's sent message the wamid Meta answered with. Its echo may
 // have been filed as an app reply before that answer; it was this message all
 // along, so the echo's row gives way and its delivery status carries over.
+// A Bot reply Meta has already reported as failed hands off to the team, and
+// the Alerts that raises are added to `alerts`, for the caller to announce
+// after the transaction commits.
 // Returns whether this is a newly acknowledged production Bot reply. The caller
 // records its usage in this same transaction, so neither write can commit alone.
 export const recordSentWamid = async (
@@ -68,22 +66,28 @@ export const recordSentWamid = async (
   scope: ChannelRoute | TenantScope,
   messageId: string,
   wamid: string,
+  alerts?: AlertPing[],
 ) => {
   const { tenantId } = scope;
   await lockWamid(tx, tenantId, wamid);
   const [sent] = await tx
-    .select({ origin: message.origin, conversationId: message.conversationId })
+    .select({
+      origin: message.origin,
+      conversationId: message.conversationId,
+      createdAt: message.createdAt,
+    })
     .from(message)
     .where(and(eq(message.id, messageId), eq(message.tenantId, tenantId)));
   if (sent) await lockConversation(tx, tenantId, sent.conversationId);
   const [echoed] = await tx
     .delete(message)
     .where(and(eq(message.tenantId, tenantId), eq(message.wamid, wamid), eq(message.origin, "app")))
-    .returning({ status: message.status });
+    .returning({ status: message.status, failureCode: message.failureCode });
   const acknowledged = await tx
     .update(message)
     .set({
       wamid,
+      failureCode: echoed?.failureCode ?? null,
       status:
         echoed?.status ??
         sql`case when ${message.origin} = 'bot' then 'sent' else ${message.status} end`,
@@ -97,9 +101,14 @@ export const recordSentWamid = async (
     });
   const reply = acknowledged[0];
   // A status that won the race with Meta's answer was kept for this wamid.
-  if (reply) await applyEarlyStatus(tx, tenantId, wamid);
-  if (sent?.origin === "bot")
+  const early = reply ? await applyEarlyStatus(tx, tenantId, wamid) : null;
+  if (sent?.origin === "bot") {
     await resolveUnresolvedEchoes(tx, tenantId, sent.conversationId, { handOff: true });
+    // Reported before the wamid was stored: kept for it, or put on its echo's
+    // row. A Member whose echo was just resolved is already on it.
+    if (reply && (early === "failed" || echoed?.status === "failed"))
+      await handOffUndelivered(tx, scope, sent, alerts);
+  }
   return (
     reply?.origin === "bot" &&
     reply.direction === "outbound" &&

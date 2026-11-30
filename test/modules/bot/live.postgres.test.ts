@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { botReplyUsage, conversation, message } from "@/db/schema";
+import { botReplyUsage, conversation, handoffEvent, message } from "@/db/schema";
 import {
   dailyContactReplyLimit,
   createBotActivation,
@@ -16,6 +16,7 @@ import {
   handOffAndNotify,
   hasUnansweredContactMessages,
   readBotEligibility,
+  recordMessageStatus,
   recordInboundTextMessage,
 } from "@/modules/conversations";
 import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
@@ -256,6 +257,65 @@ suite("live turns on real Postgres", () => {
       owner: "team",
       handoffReason: "bot_unavailable",
     });
+  });
+
+  test("a failed status racing its own send and its redeliveries hands off once, without deadlock", async () => {
+    const { db, route, clock, model, sender, dependencies, conversationId, reader } = await setup();
+    model.script({ text: "O corte custa R$ 80." });
+    // The wamid is unique per Tenant, and this Tenant has sent nothing else.
+    const fail = () =>
+      recordMessageStatus(db, route, {
+        wamid: "wamid.OUT1",
+        status: "failed",
+        failureCode: 131026,
+        receivedAt: clock.now(),
+      });
+    let racing: Promise<unknown>[] = [];
+    sender.beforeAnswering(async () => {
+      racing = [fail(), fail(), fail()];
+    });
+    await createLiveBot(dependencies).run(conversationId);
+    await Promise.all([...racing, fail(), fail()]);
+
+    expect(sender.attempts).toBe(1);
+    expect(await reader.getConversation(conversationId)).toMatchObject({
+      owner: "team",
+      handoffReason: "reply_undelivered",
+    });
+    expect(
+      await db
+        .select({ reason: handoffEvent.reason })
+        .from(handoffEvent)
+        .where(eq(handoffEvent.conversationId, conversationId)),
+    ).toEqual([{ reason: "reply_undelivered" }]);
+  });
+
+  test("a failed status racing Assumir, a new Contact message and a Bot turn never deadlocks", async () => {
+    const { db, scope, route, clock, model, sender, dependencies, conversationId, reader } =
+      await setup();
+    model.script({ text: "O corte custa R$ 80." });
+    await createLiveBot(dependencies).run(conversationId);
+    model.script({ text: "A barba custa R$ 40." });
+    await Promise.all([
+      recordMessageStatus(db, route, {
+        wamid: "wamid.OUT1",
+        status: "failed",
+        failureCode: 131026,
+        receivedAt: clock.now(),
+      }),
+      recordInboundTextMessage(db, route, {
+        wamid: crypto.randomUUID(),
+        from: "5511999990001",
+        profileName: "Ana",
+        text: "E a barba?",
+        sentAt: clock.now(),
+      }),
+      createLiveBot(dependencies).run(conversationId),
+      handOffAndNotify(db, dependencies.notifier, scope, conversationId, "claimed"),
+    ]);
+
+    expect(sender.sent.filter(({ text }) => text === "O corte custa R$ 80.")).toHaveLength(1);
+    expect(await reader.getConversation(conversationId)).toMatchObject({ owner: "team" });
   });
 
   const botReplies = (

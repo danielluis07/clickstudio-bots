@@ -6,6 +6,7 @@ export const handoffReasonLabels: Record<ConversationHandoffReason, string> = {
   contact_request: "O contato pediu atendimento",
   handoff_topic: "Regra do negócio",
   bot_unavailable: "Bot indisponível",
+  reply_undelivered: "Resposta não entregue",
   allowance_exhausted: "Limite de respostas atingido",
   contact_cap_reached: "Limite diário do contato atingido",
   claimed: "Assumida por um membro",
