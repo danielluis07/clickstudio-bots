@@ -412,6 +412,38 @@ describe("WhatsApp adapter", () => {
     });
   });
 
+  test("a send to a BSUID names it as the recipient and carries no phone", async () => {
+    const context = { tenantId: "tenant-a", wabaId: "200", phoneNumberId: "300" };
+    const credential = createWhatsAppTokenCipher(
+      options.activeKeyVersion,
+      options.encryptionKeys,
+    ).encrypt(accessToken, context);
+    const bodies: unknown[] = [];
+    const adapter = createWhatsAppAdapter({
+      ...options,
+      async fetch(_url, init) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          messaging_product: "whatsapp",
+          contacts: [{ input: "BR.1001", user_id: "BR.1001" }],
+          messages: [{ id: "wamid.OUT1" }],
+        });
+      },
+    });
+    expect(
+      await adapter.sendText({ ...context, credential, recipient: "BR.1001", text: "Oi" }),
+    ).toEqual({ wamid: "wamid.OUT1" });
+    expect(bodies).toEqual([
+      {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        recipient: "BR.1001",
+        type: "text",
+        text: { body: "Oi", preview_url: false },
+      },
+    ]);
+  });
+
   test("a typing indicator marks the Contact's message read, and a refusal fails without vendor details", async () => {
     const context = { tenantId: "tenant-a", wabaId: "200", phoneNumberId: "300" };
     const credential = createWhatsAppTokenCipher(

@@ -50,6 +50,7 @@ export {
   updateContactDetails,
   type AppContact,
 } from "@/modules/conversations/contacts";
+export { recordNumberChange, type NumberChange } from "@/modules/conversations/number-changes";
 export { recordMessageChange, type MessageChange } from "@/modules/conversations/changes";
 export {
   recordMessageEcho,
@@ -96,4 +97,4 @@ export {
   recordMessageStatus,
   type MessageStatusUpdate,
 } from "@/modules/conversations/statuses";
-export type { WhatsAppSender } from "@/modules/conversations/whatsapp-sender";
+export type { ContactRecipient, WhatsAppSender } from "@/modules/conversations/whatsapp-sender";

@@ -5,8 +5,8 @@ import { HandoffControls } from "@/components/inbox/handoff-controls";
 import { Button } from "@/components/ui/button";
 import {
   contactDisplayName,
+  contactHandle,
   conversationAnswererLabels,
-  formatContactPhone,
   openConversationLabel,
 } from "@/modules/conversations/hooks";
 import type { RouterOutput } from "@/trpc/routers/_app";
@@ -50,13 +50,12 @@ export function ConversationHeader({
           {contactDisplayName(conversation.contact)}
         </h2>
         <p className="truncate text-xs text-muted-foreground">
-          {formatContactPhone(conversation.contact.phone)} ·{" "}
-          {conversationAnswererLabels[conversation.owner]}
+          {contactHandle(conversation.contact)} · {conversationAnswererLabels[conversation.owner]}
           {conversation.waiting && ` · ${openConversationLabel}`}
         </p>
       </div>
       <div className="order-last basis-full sm:order-none sm:basis-auto">
-        <HandoffControls conversation={conversation} />
+        {conversation.reachable && <HandoffControls conversation={conversation} />}
       </div>
       <ContactDetailsSheet
         contact={conversation.contact}

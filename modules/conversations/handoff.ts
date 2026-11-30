@@ -2,6 +2,8 @@ import { and, asc, eq, inArray, lte, or, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
 import { botReturnEvent, conversation, handoffEvent, message } from "@/db/schema";
 import { raiseHandoffAlerts } from "@/modules/conversations/alerts";
+import { contactReachable } from "@/modules/conversations/bot-eligibility";
+import { lockConversation } from "@/modules/conversations/conversation-lock";
 import { serviceWindowHours } from "@/modules/conversations/repository";
 import { recordMemberActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
@@ -54,7 +56,9 @@ export const unansweredContactMessages = (
 // of hands is recorded as a Handoff event in the same transaction; with a
 // TenantScope, a Member Handoff records that Member. A change of hands the
 // Bot caused also raises a Handoff Alert for every Member, added to `alerts`.
-// True when it changed hands. The caller notifies the inbox, and announces
+// One whose Contact has no address stays as it is: the team could do nothing
+// there, and its Alert would be for nothing (ADR 0013). The Conversation is
+// locked first, so this reads what closed it. True when it changed hands. The caller notifies the inbox, and announces
 // the Alerts, after the transaction commits.
 export const handOff = async (
   tx: Transaction,
@@ -64,6 +68,7 @@ export const handOff = async (
   { leaseToken, alerts }: { leaseToken?: string; alerts?: AlertPing[] } = {},
 ) => {
   const byMember = memberHandoffReasons.includes(reason);
+  await lockConversation(tx, scope.tenantId, conversationId);
   const changed = await tx
     .update(conversation)
     .set({
@@ -81,6 +86,7 @@ export const handOff = async (
       and(
         owns(scope, conversationId),
         eq(conversation.owner, "bot"),
+        contactReachable,
         leaseToken ? eq(conversation.botLeaseToken, leaseToken) : undefined,
       ),
     )
@@ -327,9 +333,16 @@ export const createHandoffControls = ({
       .length > 0;
 
   return {
-    // "Assumir": silences the Bot without sending anything.
+    // "Assumir": silences the Bot without sending anything. Refused where nothing
+    // can be sent, which would put it back on the waiting list for nothing.
     async takeOver(scope: TenantScope, conversationId: string) {
       const changed = await db.transaction(async (tx) => {
+        await lockConversation(tx, scope.tenantId, conversationId);
+        const [target] = await tx
+          .select({ reachable: contactReachable })
+          .from(conversation)
+          .where(owns(scope, conversationId));
+        if (target && !target.reachable) return "unreachable" as const;
         if (!(await handOff(tx, scope, conversationId, "claimed"))) return false;
         await recordMemberActivity(tx, scope, {
           action: "conversation.taken_over",
@@ -338,6 +351,7 @@ export const createHandoffControls = ({
         });
         return true;
       });
+      if (changed === "unreachable") return { ok: false as const, error: "unreachable" as const };
       const found = changed || (await exists(scope, conversationId));
       return outcome(scope, conversationId, found);
     },

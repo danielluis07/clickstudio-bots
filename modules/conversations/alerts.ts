@@ -148,6 +148,7 @@ export const createMemberAlerts = (
           conversationId: alert.conversationId,
           contact: {
             phone: contact.phone,
+            username: contact.username,
             profileName: contact.profileName,
             appName: contact.appName,
             name: contact.name,

@@ -7,9 +7,12 @@ import { useTRPC } from "@/trpc/client";
 
 export const useReplyComposer = ({
   conversationId,
+  reachable,
   serviceWindowClosesAt,
 }: {
   conversationId: string;
+  // Whether anything can be sent to the Contact.
+  reachable: boolean;
   serviceWindowClosesAt: Date | null;
 }) => {
   const trpc = useTRPC();
@@ -36,8 +39,10 @@ export const useReplyComposer = ({
   );
 
   // The server's clock decides; it may close the window before this one does.
-  const windowClosed = !windowOpen || send.error?.message === "window_closed";
-  const canSend = !windowClosed && text.trim() !== "" && !send.isPending;
+  const unreachable = !reachable || send.error?.message === "unreachable";
+  const windowClosed = !unreachable && (!windowOpen || send.error?.message === "window_closed");
+  const disabled = unreachable || windowClosed;
+  const canSend = !disabled && text.trim() !== "" && !send.isPending;
 
   const changeText = (value: string) => {
     setText(value);
@@ -61,9 +66,11 @@ export const useReplyComposer = ({
     changeText,
     submit,
     keyDown,
+    unreachable,
     windowClosed,
+    disabled,
     canSend,
     sending: send.isPending,
-    failed: send.isError && !windowClosed,
+    failed: send.isError && !disabled,
   };
 };

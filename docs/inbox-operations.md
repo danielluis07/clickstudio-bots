@@ -148,9 +148,10 @@ When it alerts:
    from inbox_event where id = '<inbox event id>';
    ```
 
-   A message without `from`, or an echo without `to`, is probably about a Contact
-   whose phone number WhatsApp hides
-   ([#290](https://github.com/danielluis07/clickstudio-bots/issues/290)). Any other
+   A message without `from`, or an echo without `to`, is about a Contact whose
+   phone number WhatsApp hides and is filed by its BSUID
+   ([BSUID](whatsapp-setup.md#bsuid)), so one that is unreadable has no BSUID, or
+   one of another shape, or is older than that. Any other
    shape is a change in Meta's webhook: compare it with
    `modules/webhook-inbox/event-readers.ts`. Never paste a payload into an issue.
 3. Fix the reader, or add the event to those ignored on purpose, then resolve the
@@ -212,9 +213,12 @@ Do not bypass the required hash constraint, which prevents unattributed text
 from escaping later Contact erasure.
 
 A replay barrier stores only the Tenant ID, a SHA-256 hash of the Tenant ID and
-Contact phone, and the deletion time, and another like it for the Contact's
-BSUID if it had one ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)).
-An event that names either is suppressed if it predates the deletion. This is pseudonymous erasure metadata,
+address, and the deletion time: one for each address the Contact had, its phone
+and its BSUID ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)). An
+event that names one is suppressed if it predates the deletion. An address the
+Contact had given up, such as an old number, is barred and erased only for what
+happened or was received until then, since someone else may have it now. A BSUID
+another Contact has now is not barred. This is pseudonymous erasure metadata,
 not an anonymization guarantee. It is retained until the Tenant is deleted and
 contains no names, raw phones or BSUIDs, or message content. Contact writes and deletion
 share a short transaction lock per address; external calls never hold this lock.
@@ -269,8 +273,7 @@ What this does not cover:
 - An event delivered after the deletion that carries older content, such as a
   late history chunk, is not filed (see above) but keeps its payload under
   the 30-day retention below.
-- An [unreadable event](#unreadable-events) with neither the Contact's phone
-  number nor the BSUID stored for it, such as one a newer BSUID replaced,
+- An [unreadable event](#unreadable-events) with no address of the Contact
   follows the 30-day retention.
 - A signed delivery the platform could not split is stored whole as
   `unrecognized`, with no address, and also follows the 30-day retention.

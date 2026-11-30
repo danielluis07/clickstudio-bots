@@ -7,6 +7,7 @@ import type {
   MessageChange,
   MessageEcho,
   MessageStatusUpdate,
+  NumberChange,
 } from "@/modules/conversations";
 import { referencingTypes } from "@/modules/webhook-inbox/split-delivery";
 
@@ -23,32 +24,63 @@ const notInGroup = { group_id: z.never().optional() };
 
 const waIdSchema = z.string().regex(/^\d{1,20}$/);
 // Meta's business-scoped user id (ADR 0013). Beside a phone it only adds to what
-// is stored, so one of another shape costs the BSUID and never the event.
+// is stored, so one of another shape costs the BSUID and never the event. Where
+// Meta hides the phone it is all there is, and the event cannot be read.
 const bsuidSchema = z.string().regex(/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/);
 const optionalBsuidSchema = bsuidSchema.optional().catch(undefined);
+// Undefined when there is none, and null when there is one of another shape,
+// which tells nothing.
+const usernameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._]{1,64}$/)
+  .nullish()
+  .catch(null);
 const recipientIdSchema = z
   .string()
   .regex(/^\+?\d{1,20}$/)
   .transform((phone) => phone.replace("+", ""));
 
+// Only the profile comes from here, so an entry of another shape costs the name
+// and the username, never the event. Meta leaves the wa_id out for Contacts
+// who hide their number, and a batch shares the array between its events.
+const contactsSchema = z
+  .array(
+    z
+      .object({
+        wa_id: z.string().optional(),
+        user_id: z.string().optional(),
+        profile: z
+          .object({ name: z.string().optional().catch(undefined), username: usernameSchema })
+          .optional()
+          .catch(undefined),
+      })
+      .nullable()
+      .catch(null),
+  )
+  .optional()
+  .catch(undefined);
+
+type Addresses = { phone: string | null; bsuid: string | null };
+
+const readProfile = (contacts: z.infer<typeof contactsSchema>, { phone, bsuid }: Addresses) =>
+  contacts?.find(
+    (candidate) =>
+      candidate &&
+      ((phone !== null && candidate.wa_id === phone) ||
+        (bsuid !== null && candidate.user_id === bsuid)),
+  )?.profile;
+
+// Null when the event names the Contact by neither.
+const readAddresses = (phone: string | undefined, bsuid: string | undefined): Addresses | null =>
+  phone || bsuid ? { phone: phone ?? null, bsuid: bsuid ?? null } : null;
+
 const inboundMessageEventSchema = z.object({
   field: z.literal("messages"),
   value: z.object({
-    // Only the profile name comes from here, so an entry of another shape
-    // costs that name and never the message. Meta leaves the wa_id out for
-    // some Contacts with a WhatsApp username.
-    contacts: z
-      .array(
-        z
-          .object({ wa_id: z.string(), profile: z.object({ name: z.string() }) })
-          .nullable()
-          .catch(null),
-      )
-      .optional()
-      .catch(undefined),
+    contacts: contactsSchema,
     messages: z.tuple([
       z.looseObject({
-        from: waIdSchema,
+        from: waIdSchema.optional(),
         from_user_id: optionalBsuidSchema,
         id: z.string().min(1),
         timestamp: timestampSchema,
@@ -80,19 +112,26 @@ const readContent = (
   };
 };
 
+// What a message tells: Meta names the username of whoever has one, so none
+// means it is gone (null), and an unreadable one means nothing (undefined).
+const clearedUsername = (username: string | null | undefined) =>
+  username === undefined ? null : (username ?? undefined);
+
 // The Contact's live message.
 export const readInboundMessage = (payload: unknown): InboundMessage | null => {
   const parsed = inboundMessageEventSchema.safeParse(payload);
   if (!parsed.success) return null;
   const [inbound] = parsed.data.value.messages;
   const content = readContent(inbound);
-  if (!content) return null;
-  const sender = parsed.data.value.contacts?.find((candidate) => candidate?.wa_id === inbound.from);
+  const addresses = readAddresses(inbound.from, inbound.from_user_id);
+  if (!content || !addresses) return null;
+  const profile = readProfile(parsed.data.value.contacts, addresses);
   return {
     wamid: inbound.id,
-    from: inbound.from,
-    bsuid: inbound.from_user_id ?? null,
-    profileName: sender?.profile.name ?? null,
+    from: addresses.phone,
+    bsuid: addresses.bsuid,
+    username: profile && clearedUsername(profile.username),
+    profileName: profile?.name ?? null,
     ...content,
     sentAt: inbound.timestamp,
   };
@@ -152,10 +191,11 @@ export const readStatusRecipient = (payload: unknown) => {
 const messageEchoEventSchema = z.object({
   field: z.literal("smb_message_echoes"),
   value: z.object({
+    contacts: contactsSchema,
     message_echoes: z.tuple([
       z.looseObject({
         // Meta's reference shows the recipient both with and without "+".
-        to: recipientIdSchema,
+        to: recipientIdSchema.optional(),
         to_user_id: optionalBsuidSchema,
         id: z.string().min(1),
         timestamp: timestampSchema,
@@ -175,11 +215,14 @@ export const readMessageEcho = (payload: unknown): MessageEcho | null => {
   if (!parsed.success) return null;
   const [echo] = parsed.data.value.message_echoes;
   const content = readContent(echo);
+  const addresses = readAddresses(echo.to, echo.to_user_id);
   return (
-    content && {
+    content &&
+    addresses && {
       wamid: echo.id,
-      to: echo.to,
-      bsuid: echo.to_user_id ?? null,
+      to: addresses.phone,
+      bsuid: addresses.bsuid,
+      username: readProfile(parsed.data.value.contacts, addresses)?.username ?? undefined,
       ...content,
       sentAt: echo.timestamp,
     }
@@ -212,14 +255,15 @@ const messageChangeEventSchema = z.union([
       field: z.literal("messages"),
       value: z.object({
         messages: z.tuple([
-          changeSchema.and(z.object({ from: waIdSchema, from_user_id: optionalBsuidSchema })),
+          changeSchema.and(
+            z.object({ from: waIdSchema.optional(), from_user_id: optionalBsuidSchema }),
+          ),
         ]),
       }),
     })
     .transform(({ value }) => ({
       direction: "inbound" as const,
-      phone: value.messages[0].from,
-      bsuid: value.messages[0].from_user_id ?? null,
+      addresses: readAddresses(value.messages[0].from, value.messages[0].from_user_id),
       change: value.messages[0],
     })),
   z
@@ -227,14 +271,15 @@ const messageChangeEventSchema = z.union([
       field: z.literal("smb_message_echoes"),
       value: z.object({
         message_echoes: z.tuple([
-          changeSchema.and(z.object({ to: recipientIdSchema, to_user_id: optionalBsuidSchema })),
+          changeSchema.and(
+            z.object({ to: recipientIdSchema.optional(), to_user_id: optionalBsuidSchema }),
+          ),
         ]),
       }),
     })
     .transform(({ value }) => ({
       direction: "outbound" as const,
-      phone: value.message_echoes[0].to,
-      bsuid: value.message_echoes[0].to_user_id ?? null,
+      addresses: readAddresses(value.message_echoes[0].to, value.message_echoes[0].to_user_id),
       change: value.message_echoes[0],
     })),
 ]);
@@ -244,8 +289,9 @@ const messageChangeEventSchema = z.union([
 export const readMessageChange = (payload: unknown): MessageChange | null => {
   const parsed = messageChangeEventSchema.safeParse(payload);
   if (!parsed.success) return null;
-  const { direction, phone, bsuid, change } = parsed.data;
-  const event = { wamid: change.id, direction, phone, bsuid, changedAt: change.timestamp };
+  const { direction, addresses, change } = parsed.data;
+  if (!addresses) return null;
+  const event = { wamid: change.id, direction, ...addresses, changedAt: change.timestamp };
   return change.type === "edit"
     ? {
         ...event,
@@ -268,7 +314,8 @@ const historyStatuses = {
 } as const;
 
 const historyMessageSchema = z.object({
-  from: waIdSchema,
+  from: waIdSchema.optional(),
+  from_user_id: optionalBsuidSchema,
   id: z.string().min(1),
   timestamp: timestampSchema,
   type: z.literal("text"),
@@ -282,6 +329,7 @@ const historyMessageSchema = z.object({
 const historyEventSchema = z.object({
   field: z.literal("history"),
   value: z.object({
+    metadata: z.object({ display_phone_number: z.string() }).optional().catch(undefined),
     history: z.tuple([
       z.union([
         // Any error means the history will not arrive, 2593109 being the
@@ -291,11 +339,15 @@ const historyEventSchema = z.object({
           .transform(() => ({ declined: true as const })),
         z
           .object({
-            // A thread's id is the Contact's wa_id; groups are not threads with a Contact.
+            // A thread's id is the Contact's wa_id, if they do not hide it; groups
+            // are not threads with a Contact.
             threads: z.tuple([
               z.object({
-                id: waIdSchema,
-                context: z.object({ user_id: optionalBsuidSchema }).optional().catch(undefined),
+                id: waIdSchema.optional(),
+                context: z
+                  .object({ user_id: optionalBsuidSchema, username: usernameSchema })
+                  .optional()
+                  .catch(undefined),
                 messages: z.array(z.unknown()),
               }),
             ]),
@@ -315,23 +367,30 @@ export const readHistory = (
   if (!parsed.success) return null;
   const [history] = parsed.data.value.history;
   if (history.declined) return history;
-  const { id: phone, context: identity, messages } = history.thread;
+  const { id, context, messages } = history.thread;
+  const business = parsed.data.value.metadata?.display_phone_number.replace(/\D/g, "");
+  const addresses = readAddresses(id, context?.user_id);
+  if (!addresses) return null;
   return {
     declined: false,
     history: {
-      phone,
-      bsuid: identity?.user_id ?? null,
+      ...addresses,
+      username: context?.username ?? undefined,
       messages: messages.flatMap((candidate) => {
         const parsedMessage = historyMessageSchema.safeParse(candidate);
         if (!parsedMessage.success) return [];
-        const { from, id, timestamp, text, history_context: context } = parsedMessage.data;
-        // The Contact's own messages come from the thread's wa_id.
-        const inbound = from === phone;
+        const { from, from_user_id, id, timestamp, text, history_context } = parsedMessage.data;
+        // The Contact's own messages come from the thread's wa_id. Without one,
+        // they are those that do not come from the business, which never hides
+        // its number. The BSUID does not tell: Meta may set it on either side's.
+        if (!from && from_user_id !== addresses.bsuid) return [];
+        if (from && !addresses.phone && !business) return [];
+        const inbound = !from || (addresses.phone ? from === addresses.phone : from !== business);
         return [
           {
             wamid: id,
             direction: inbound ? ("inbound" as const) : ("outbound" as const),
-            status: inbound ? null : historyStatuses[context?.status ?? "PENDING"],
+            status: inbound ? null : historyStatuses[history_context?.status ?? "PENDING"],
             text: text.body,
             sentAt: timestamp,
           },
@@ -350,8 +409,9 @@ const appContactEventSchema = z.object({
           type: z.literal("contact"),
           action: z.literal("add"),
           contact: z.object({
-            phone_number: z.string(),
+            phone_number: z.string().optional(),
             user_id: optionalBsuidSchema,
+            username: usernameSchema,
             full_name: z.string().optional(),
             first_name: z.string().optional(),
           }),
@@ -360,7 +420,11 @@ const appContactEventSchema = z.object({
         z.object({
           type: z.literal("contact"),
           action: z.literal("remove"),
-          contact: z.object({ phone_number: z.string(), user_id: optionalBsuidSchema }),
+          contact: z.object({
+            phone_number: z.string().optional(),
+            user_id: optionalBsuidSchema,
+            username: usernameSchema,
+          }),
           metadata: z.object({ timestamp: timestampSchema }),
         }),
       ]),
@@ -374,23 +438,59 @@ export const readAppContact = (payload: unknown): AppContact | null => {
   const parsed = appContactEventSchema.safeParse(payload);
   if (!parsed.success) return null;
   const [change] = parsed.data.value.state_sync;
-  const phone = waIdSchema.safeParse(change.contact.phone_number.replace(/^\+/, ""));
-  if (!phone.success) return null;
+  const phone = waIdSchema
+    .optional()
+    .safeParse(change.contact.phone_number?.replace(/^\+/, "") || undefined);
+  const addresses = phone.success ? readAddresses(phone.data, change.contact.user_id) : null;
+  if (!addresses) return null;
   const name =
     change.action === "add"
       ? (change.contact.full_name ?? change.contact.first_name)?.trim() || null
       : null;
   return {
-    phone: phone.data,
-    bsuid: change.contact.user_id ?? null,
+    ...addresses,
+    username: change.contact.username ?? undefined,
     name,
     changedAt: change.metadata.timestamp,
   };
 };
 
+const numberChangeEventSchema = z.object({
+  field: z.literal("messages"),
+  value: z.object({
+    messages: z.tuple([
+      z.object({
+        timestamp: timestampSchema,
+        type: z.literal("system"),
+        system: z.object({
+          type: z.enum(["user_changed_number", "user_changed_user_id"]),
+          previous_user_id: bsuidSchema,
+          user_id: bsuidSchema,
+          wa_id: recipientIdSchema.optional(),
+        }),
+        ...notInGroup,
+      }),
+    ]),
+  }),
+});
+
+// WhatsApp's notice that a Contact changed their number, if it names the BSUID
+// they had: the only sure way to tell whose it was.
+export const readNumberChange = (payload: unknown): Omit<NumberChange, "receivedAt"> | null => {
+  const parsed = numberChangeEventSchema.safeParse(payload);
+  if (!parsed.success) return null;
+  const [{ system, timestamp }] = parsed.data.value.messages;
+  return {
+    previousBsuid: system.previous_user_id,
+    bsuid: system.user_id,
+    phone: system.wa_id ?? null,
+    changedAt: timestamp,
+  };
+};
+
 // A message or echo the product ignores on purpose, whoever it is from: it
 // names a group, reacts to a message, edits a media caption, or is a notice
-// from WhatsApp itself, such as a Contact changing their phone number (#278).
+// from WhatsApp itself that changes nothing (#278).
 const ignoredItemSchema = z.union([
   z.object({ group_id: z.string().min(1) }),
   z.object({ type: z.enum(["reaction", "system"]) }),

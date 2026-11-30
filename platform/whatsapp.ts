@@ -287,9 +287,9 @@ export const createWhatsAppAdapter = (options: Options) => {
     async sendText(
       input: WhatsAppCredentialContext & {
         credential: EncryptedWhatsAppToken;
-        to: string;
         text: string;
-      },
+        // A phone number or, under its own name, a BSUID.
+      } & ({ to: string } | { recipient: string }),
     ) {
       try {
         const token = cipher.decrypt(input.credential, input);
@@ -299,7 +299,7 @@ export const createWhatsAppAdapter = (options: Options) => {
           body: JSON.stringify({
             messaging_product: "whatsapp",
             recipient_type: "individual",
-            to: input.to,
+            ...("to" in input ? { to: input.to } : { recipient: input.recipient }),
             type: "text",
             text: { body: input.text, preview_url: false },
           }),

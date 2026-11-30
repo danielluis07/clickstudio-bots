@@ -12,8 +12,8 @@ import { id, timestamps } from "@/db/columns";
 import { channel } from "@/db/schema/channels";
 import { member, organization } from "@/db/schema/tenancy";
 
-// Minimal replay barrier, independent of the deleted Contact's id: a row for its
-// phone and one for its BSUID, if it had one. Keep no name, phone, BSUID,
+// Minimal replay barrier, independent of the deleted Contact's id: a row for
+// each address it had. Keep no name, phone, BSUID,
 // message text or captured data. The cutoff survives a fresh
 // Contact so late historical events cannot restore earlier content.
 export const contactDeletion = pgTable(
@@ -37,14 +37,17 @@ export const contact = pgTable(
     tenantId: text("tenant_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    // The Contact's WhatsApp id (wa_id), their phone number in digits.
-    phone: text("phone").notNull(),
+    // The Contact's WhatsApp id (wa_id), their phone number in digits. Null
+    // while they hide it. With no BSUID either, nothing can be sent to them.
+    phone: text("phone"),
     // Meta's business-scoped user id for the Contact (BSUID, ADR 0013), from
     // the latest event that carried it beside the phone, and when that event
     // happened. Scoped to the Tenant's business portfolio. Null until Meta
     // sends one.
     bsuid: text("bsuid"),
     bsuidSeenAt: timestamp("bsuid_seen_at", { withTimezone: true }),
+    // The WhatsApp username, without "@", for who has one.
+    username: text("username"),
     // The WhatsApp profile name, refreshed from each inbound message.
     profileName: text("profile_name"),
     // The name a Member gave the Contact. Shown instead of the profile name and
@@ -68,6 +71,27 @@ export const contact = pgTable(
     uniqueIndex("contact_tenant_id_bsuid_unique")
       .on(t.tenantId, t.bsuid)
       .where(sql`${t.bsuid} is not null`),
+  ],
+);
+
+// An address a Contact no longer has, and when the platform learned of it: a
+// number they changed, or a BSUID another Contact took (ADR 0013). Its
+// deletion erases and bars what was said under it until then. Deleted with it.
+export const contactFormerAddress = pgTable(
+  "contact_former_address",
+  {
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    address: text("address").notNull(),
+    until: timestamp("until", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("contact_former_address_contact_id_address_unique").on(t.contactId, t.address),
+    index("contact_former_address_tenant_id_address_idx").on(t.tenantId, t.address),
   ],
 );
 
@@ -296,6 +320,8 @@ export const messageChange = pgTable(
     originalWamid: text("original_wamid").notNull(),
     // Locates an edit for erasure even if its original message has not arrived.
     contactAddressHash: text("contact_address_hash").notNull(),
+    // The BSUID's, beside the phone's above: the Contact may keep only one.
+    contactBsuidHash: text("contact_bsuid_hash"),
     // The direction of the changed message: the Contact changes only their own
     // messages, and the Tenant only its own.
     direction: text("direction", { enum: ["inbound", "outbound"] }).notNull(),
@@ -309,6 +335,7 @@ export const messageChange = pgTable(
     uniqueIndex("message_change_tenant_id_kind_wamid_unique").on(t.tenantId, t.kind, t.wamid),
     index("message_change_tenant_id_original_wamid_idx").on(t.tenantId, t.originalWamid),
     index("message_change_tenant_id_contact_address_hash_idx").on(t.tenantId, t.contactAddressHash),
+    index("message_change_tenant_id_contact_bsuid_hash_idx").on(t.tenantId, t.contactBsuidHash),
   ],
 );
 

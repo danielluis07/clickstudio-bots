@@ -41,6 +41,9 @@ export const createReplyService = ({
     if (!found.serviceWindowClosesAt || found.serviceWindowClosesAt <= now) {
       return { ok: false as const, error: "window_closed" as const };
     }
+    // Their messages moved to another Conversation, where the team can answer.
+    const recipient = await repository.findRecipient(conversationId);
+    if (!recipient) return { ok: false as const, error: "unreachable" as const };
     const channel = await findChannelCredential(db, scope, found.channelId);
     // An unconfigured adapter refuses before anything is stored.
     const sender =
@@ -59,7 +62,7 @@ export const createReplyService = ({
           wabaId: channel.wabaId,
           phoneNumberId: channel.phoneNumberId,
           credential: channel.credential,
-          to: found.contact.phone,
+          ...recipient,
           text,
         }),
       )

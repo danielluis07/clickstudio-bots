@@ -19,7 +19,13 @@ const alert = {
   count: 1,
   read: false,
   conversationId: "conversation-a",
-  contact: { name: "Maria Souza", appName: null, profileName: null, phone: "5511999990000" },
+  contact: {
+    name: "Maria Souza",
+    appName: null,
+    profileName: null,
+    username: null,
+    phone: "5511999990000",
+  },
   preview: { type: "text" as const, text: "Meu cartão é 1234", revoked: false },
 };
 const allOn = async () => ({ sound: true, browserNotification: true });

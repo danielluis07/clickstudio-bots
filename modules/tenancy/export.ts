@@ -10,6 +10,7 @@ import {
   botSettings,
   channel,
   contact,
+  contactFormerAddress,
   conversation,
   invitation,
   knowledgeBaseEntry,
@@ -57,6 +58,7 @@ export const createTenantExport = ({ db, clock }: { db: Database; clock: Clock }
           legalAcceptances,
           channels,
           contacts,
+          contactFormerAddresses,
           conversations,
           messages,
           messageChanges,
@@ -111,6 +113,11 @@ export const createTenantExport = ({ db, clock }: { db: Database; clock: Clock }
             .from(contact)
             .where(eq(contact.tenantId, tenantId))
             .orderBy(asc(contact.id)),
+          await tx
+            .select()
+            .from(contactFormerAddress)
+            .where(eq(contactFormerAddress.tenantId, tenantId))
+            .orderBy(asc(contactFormerAddress.contactId), asc(contactFormerAddress.address)),
           await tx
             .select({
               id: conversation.id,
@@ -175,6 +182,7 @@ export const createTenantExport = ({ db, clock }: { db: Database; clock: Clock }
           legalAcceptances,
           channels,
           contacts,
+          contactFormerAddresses,
           conversations,
           messages,
           messageChanges,

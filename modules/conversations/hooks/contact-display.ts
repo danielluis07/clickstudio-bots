@@ -8,7 +8,9 @@ export type ContactNames = {
   name: string | null;
   appName: string | null;
   profileName: string | null;
-  phone: string;
+  username: string | null;
+  // Null while the Contact hides it.
+  phone: string | null;
 };
 
 // A Brazilian wa_id is 55, a two-digit area code, then 8 or 9 digits.
@@ -17,10 +19,21 @@ export const formatContactPhone = (phone: string) => {
   return brazilian ? `+55 ${brazilian[1]} ${brazilian[2]}-${brazilian[3]}` : `+${phone}`;
 };
 
+export const hiddenPhoneLabel = "Número oculto";
+
+// The phone as the Contact panel shows it.
+export const contactPhoneLabel = ({ phone }: Pick<ContactNames, "phone">) =>
+  phone ? formatContactPhone(phone) : hiddenPhoneLabel;
+
+// What tells the Contact from others of the same name: the phone, or the
+// username of one who hides it.
+export const contactHandle = ({ phone, username }: Pick<ContactNames, "phone" | "username">) =>
+  !phone && username ? `@${username}` : contactPhoneLabel({ phone });
+
 // The name a Member gave in the dashboard wins, then the one saved in the
 // WhatsApp Business app, then the Contact's WhatsApp profile name.
 export const contactDisplayName = (contact: ContactNames) =>
-  contact.name ?? contact.appName ?? contact.profileName ?? formatContactPhone(contact.phone);
+  contact.name ?? contact.appName ?? contact.profileName ?? contactHandle(contact);
 
 // The avatar's letters: the first and last word of the shown name, or "#"
 // when the name has no letters (a phone number, emoji).
@@ -75,7 +88,7 @@ const detailInputs: Record<ContactDetailField, DetailInput> = {
 
 // The Contact panel's detail inputs, in the order it shows them. A blank name
 // shows the WhatsApp name it falls back to.
-export const contactDetailInputs = (contact: Omit<ContactNames, "phone" | "name">) =>
+export const contactDetailInputs = (contact: Pick<ContactNames, "appName" | "profileName">) =>
   contactDetailFields.map((field) => {
     const input = detailInputs[field];
     return {

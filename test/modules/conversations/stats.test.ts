@@ -221,7 +221,13 @@ test("the latest Handoffs are the five newest in the period, with their Contact 
   ]);
   expect(result.latestHandoffs[0]).toEqual({
     conversationId: bruno,
-    contact: { name: null, appName: null, profileName: "Bruno", phone: "5511900000002" },
+    contact: {
+      name: null,
+      appName: null,
+      profileName: "Bruno",
+      username: null,
+      phone: "5511900000002",
+    },
     reason: "app_reply",
     at: new Date("2026-10-21T13:00:00Z"),
   });

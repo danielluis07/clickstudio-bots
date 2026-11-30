@@ -428,7 +428,7 @@ test("a Member bulk returns selected Handoffs without backlog replies, answering
   await receive("E domingo?", secondPhone);
   model.script({ text: "Domingo fechamos." });
   await worker.run(secondId);
-  expect(sender.sent.map(({ to, text }) => ({ to, text }))).toEqual([
+  expect(sender.sent.map((send) => ({ to: "to" in send && send.to, text: send.text }))).toEqual([
     { to: contactPhone, text: "Abrimos sim." },
     { to: secondPhone, text: "Domingo fechamos." },
   ]);

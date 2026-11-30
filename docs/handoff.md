@@ -36,6 +36,11 @@ Handoff. The header shows the owner, **Bot** or **Equipe**, and
 `?filtro=abertas`; the old `?filtro=aguardando` still works) shows only
 waiting Conversations.
 
+A Conversation whose Contact was left with no address is read-only: the header
+has no Handoff controls, the composer says that the person now writes in another
+Conversation, **Assumir** is refused, the Bot is not eligible, and it left the
+waiting list when that happened ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)).
+
 | Reason | Shown as | Cause |
 | --- | --- | --- |
 | `no_answer` | O Bot não soube responder | Model Handoff |
