@@ -21,7 +21,12 @@ import {
   renderInstructions,
   renderKnowledgeBase,
 } from "@/modules/bot/prompt";
-import type { BotRepository, BotTurn } from "@/modules/bot/repository";
+import type {
+  BotRepository,
+  BotTurn,
+  ContextWindow,
+  PendingHandoff,
+} from "@/modules/bot/repository";
 import { fitsWhatsApp, shorterReplyRequest } from "@/modules/bot/reply-length";
 import {
   checkToolCalls,
@@ -61,7 +66,8 @@ type Decision =
 
 export type TurnDecision = Decision | { kind: "nothing_to_answer" };
 
-const noTokens: TurnTokens = {
+// What a turn has used before its first Model request, or without any.
+export const noTokens: Readonly<TurnTokens> = {
   inputTokens: 0,
   outputTokens: 0,
   cacheReadTokens: 0,
@@ -99,6 +105,12 @@ export class RetryableTurnError extends RetryableError {
   }
 }
 
+// The Handoff a details request put off, if it still binds. One older than the
+// context window does not: a Contact who comes back later with something else
+// is answered afresh.
+export const bindingHandoff = (pending: PendingHandoff | null, { since }: ContextWindow) =>
+  pending && pending.askedAt >= since ? pending.reason : null;
+
 const handoff = (reason: HandoffReason, answered = ""): Decision => ({
   kind: "handoff",
   reason,
@@ -135,11 +147,9 @@ export const createBotCore = ({
         repository.listRecentMessages(turn, window),
         repository.getPendingHandoff(turn),
       ]);
-    const messages = replayContext(recent, window);
+    const messages = replayContext(recent, window, context.maxCharacters);
     if (!messages) return { kind: "nothing_to_answer" };
-    // A request older than the context window no longer binds: a Contact who
-    // comes back later with something else is answered afresh.
-    const pendingHandoff = pending && pending.askedAt >= window.since ? pending.reason : null;
+    const pendingHandoff = bindingHandoff(pending, window);
     const request: ModelRequest = {
       tools: modelTools(capture, links),
       instructions: renderInstructions(behaviour, capture, links),

@@ -19,6 +19,7 @@ import type { TenantScope } from "@/modules/tenancy";
 import type { ContactRecipient } from "@/modules/conversations/whatsapp-sender";
 import type { ChannelRoute } from "@/modules/channels";
 import type { ContactDetails } from "@/modules/conversations/contact-details";
+import { hourMs } from "@/platform/time";
 
 // Where a message to the Contact goes: the phone while it has one. Null when
 // nothing can be sent to it (ADR 0013).
@@ -80,6 +81,10 @@ const contactPanelFields = {
 // only the Contact's live messages open it; imported history never does.
 export const serviceWindowHours = 24;
 
+// A service window is open at `now` if a live Contact message was sent after this.
+export const serviceWindowCutoff = (now: Date) =>
+  new Date(now.getTime() - serviceWindowHours * hourMs);
+
 const opensServiceWindow = () => sql`${message.conversationId} = ${conversation.id}
   and ${message.origin} = 'contact' and not ${message.imported}`;
 
@@ -92,7 +97,7 @@ const serviceWindowClosesAt = () =>
 // Whether the Conversation's service window is open at `now`.
 export const serviceWindowOpen = (now: Date) => sql`exists(
   select 1 from ${message} where ${opensServiceWindow()}
-  and ${message.sentAt} > ${now.toISOString()}::timestamptz - make_interval(hours => ${serviceWindowHours})
+  and ${message.sentAt} > ${serviceWindowCutoff(now).toISOString()}::timestamptz
 )`;
 
 // Rows after the cursor in (time, id) descending order. Timestamps come from

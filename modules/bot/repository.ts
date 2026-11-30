@@ -54,6 +54,8 @@ export type ContextMessage = {
   author: "contact" | "bot" | "member";
   text: string;
   sentAt: Date;
+  // Left unanswered until it was too old to answer.
+  expired?: boolean;
 };
 
 // A model Handoff the Bot put off to ask for required Contact details, and

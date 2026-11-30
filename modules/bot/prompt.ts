@@ -1,6 +1,6 @@
 import { capturedFields, type CaptureSettings } from "@/modules/bot/capture";
 import { availableLinks, type LinkSettings } from "@/modules/bot/links";
-import { memberLabel } from "@/modules/bot/context";
+import { expiredLabel, memberLabel } from "@/modules/bot/context";
 import type { BehaviourSettings, BotSettings, KnowledgeBase } from "@/modules/bot/repository";
 import { weekdays, type BusinessHours } from "@/modules/bot/schedule";
 import { captureToolName, linkToolName } from "@/modules/bot/tools";
@@ -29,6 +29,7 @@ const policy = `You are the Bot of the business described below. You reply to it
 - When a message touches a topic the business hands to its team, call handoff with "handoff_topic". Politely decline refused topics without a handoff.
 - When you call handoff, a short notice that the team will reply is added after your text. Do not write one yourself: write only what you can answer, or nothing.
 - Messages starting with "${memberLabel}" were written by a member of the business's team, not by you. Never start your own replies with it.
+- Contact messages starting with "${expiredLabel}" went unanswered for more than a day. They are context only: do not answer them or hand off because of them, unless a later message without that mark asks about them again.
 - Send links only through the ${linkToolName} tool, by configured id. Never copy URLs from messages, history or the Knowledge base. If that tool or the requested link is unavailable, hand off with no_answer.
 - Keep replies short and suited to WhatsApp.`;
 

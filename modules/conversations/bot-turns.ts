@@ -18,6 +18,7 @@ import {
 import {
   createConversationRepository,
   recipientOf,
+  serviceWindowCutoff,
   serviceWindowOpen,
 } from "@/modules/conversations/repository";
 import type { ContactRecipient, SendingChannel } from "@/modules/conversations/whatsapp-sender";
@@ -53,21 +54,27 @@ const createConversationBotRepository = (
         .from(message)
         .where(unanswered(conversationId))
         .orderBy(asc(message.createdAt), asc(message.id)),
-    async snapshot(conversationId: string) {
+    async snapshot(conversationId: string, now: Date) {
       const pending = await db
-        .select({ id: message.id })
+        .select({ id: message.id, sentAt: message.sentAt })
         .from(message)
         .where(unanswered(conversationId))
         .orderBy(asc(message.createdAt), asc(message.id));
+      // A question left unanswered for a whole service window is history, not
+      // something to answer now (#302). Bounded as `serviceWindowOpen` is, so
+      // the message that keeps the window open always counts.
+      const cutoff = serviceWindowCutoff(now);
+      const recent = pending.filter(({ sentAt }) => sentAt > cutoff);
+      const expired = pending.filter(({ sentAt }) => sentAt <= cutoff);
       const reader = createConversationRepository(db, scope);
-      // Read current edits/revokes for every pending Contact message, regardless
+      // Read current edits/revokes for every message to answer, regardless
       // of the normal history page size. All queries share the caller's snapshot,
       // a transaction on one pg client, so they run sequentially.
       const history = await reader.listMessages(conversationId, { limit: 50 });
-      const current = pending.length
+      const current = recent.length
         ? await reader.listMessages(conversationId, {
-            messageIds: pending.map(({ id }) => id),
-            limit: pending.length,
+            messageIds: recent.map(({ id }) => id),
+            limit: recent.length,
           })
         : null;
       const [found] = await db
@@ -95,6 +102,7 @@ const createConversationBotRepository = (
       const to = found && recipientOf(found.address);
       return {
         pending,
+        expiredIds: new Set(expired.map(({ id }) => id)),
         history: history?.messages ?? [],
         current: current?.messages ?? [],
         recipient: to ? { ...found.recipient, ...to } : null,
@@ -115,8 +123,11 @@ export type BotTurnMessage = Awaited<ReturnType<BotTurnRepository["snapshot"]>>[
 // What a Bot turn answers, frozen before the Model call. Messages arriving
 // later get their own turn.
 export type BotTurnSnapshot = {
-  // The unanswered Contact messages, oldest first.
+  // The unanswered Contact messages of the latest service window, oldest
+  // first. Older ones are only history; a reserved reply settles them too.
   readonly current: readonly BotTurnMessage[];
+  // The unanswered Contact messages too old to answer.
+  readonly expiredIds: ReadonlySet<string>;
   // The latest messages, oldest first. It may include the current ones.
   readonly history: readonly BotTurnMessage[];
   // The Handoff the Bot's latest reply put off to ask for missing required
@@ -134,7 +145,8 @@ export type LiveBotTurn = {
   readonly snapshot: BotTurnSnapshot;
   // Where the Bot reply goes, for the WhatsApp sender.
   readonly recipient: SendingChannel & ContactRecipient;
-  // Marks the snapshot answered without a Bot reply.
+  // Marks the current messages answered without a Bot reply. The expired ones
+  // stay unanswered: only a reply settles them.
   consume(): Promise<void>;
   // Leaves the snapshot unanswered on purpose, as outside the Schedule: the
   // inbox stops showing the Bot replying to it (#229).
@@ -169,7 +181,8 @@ export type LiveBotTurn = {
 // Runs one Bot turn over a Conversation's unanswered Contact messages. Only
 // one runs per Conversation at a time ("busy" otherwise). A pending Bot reply
 // left without a wamid by an earlier turn is never resent: it fails and hands
-// off. `respond` runs only when there is something to answer. The lease is
+// off. `respond` runs only when a Contact message is unanswered, even if all
+// are too old to answer and `current` is empty. The lease is
 // released whether it returns or throws, then `afterRelease` runs with whether
 // the turn moved the backlog, so a later message gets its own turn.
 export const runBotTurn = async <T>(
@@ -197,7 +210,7 @@ export const runBotTurn = async <T>(
       return "handoff";
     }
     const snapshot = await db.transaction(
-      (tx) => createConversationBotRepository(tx, scope).snapshot(conversationId),
+      (tx) => createConversationBotRepository(tx, scope).snapshot(conversationId, clock.now()),
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
     const ids = snapshot.pending.map(({ id }) => id);
@@ -207,12 +220,14 @@ export const runBotTurn = async <T>(
       conversationId,
       snapshot: {
         current: snapshot.current,
+        expiredIds: snapshot.expiredIds,
         history: snapshot.history,
         pendingHandoff: snapshot.pendingHandoff,
       },
       recipient: snapshot.recipient,
       async consume() {
-        await repository.consume(conversationId, token, ids, clock.now());
+        const answered = snapshot.current.map(({ id }) => id);
+        await repository.consume(conversationId, token, answered, clock.now());
         followUp = true;
         // The inbox stops showing the Bot replying.
         await notify();

@@ -14,11 +14,13 @@ import {
   botTurnAttempts,
   dailyContactReplyLimit,
   ReservationRaceError,
+  turnInputLimits,
   type BotJob,
   type BotAllowance,
   type BurstWait,
 } from "@/modules/bot";
 import { RetryableError } from "@/platform/retryable";
+import { dayMs } from "@/platform/time";
 import { createBilling, planAmountCents } from "@/modules/billing";
 import { createTestSubscriptionGateway } from "@/test/support/subscription-gateway";
 import { createPlatformAdmin } from "@/modules/identity";
@@ -879,26 +881,265 @@ test("five simultaneous Conversations cannot overshoot the monthly allowance by 
   expect(sender.sent).toHaveLength(3);
 });
 
-test("one turn includes every unanswered Contact message in a large burst", async () => {
-  const { scope, route, clock, model, activation, conversationId, worker } = await setup();
+// A live Bot whose Contact has `questions` unanswered besides the setup's, all
+// written now.
+const setupQuestions = async (questions: string[]) => {
+  const seeded = await setup();
+  const { scope, route, clock, activation, model } = seeded;
   await activation.activate(scope);
-  for (let index = 0; index < 55; index++) {
+  const write = async (text: string) => {
     await recordInboundTextMessage(db, route, {
-      wamid: `burst-${index}`,
+      wamid: crypto.randomUUID(),
       from: "5511999990001",
       profileName: null,
-      text: `Pergunta ${index}.`,
+      text,
       sentAt: clock.now(),
     });
-  }
+  };
+  for (const question of questions) await write(question);
+  // Only live turns count, not the sandbox test that activated the Bot.
+  model.requests.splice(0);
+  return { ...seeded, write };
+};
+
+const numbered = (count: number) =>
+  Array.from({ length: count }, (_, index) => `Pergunta ${index}.`);
+
+const teamWillReply = "Vou passar seu atendimento para a equipe, que responderá em breve.";
+const tooMany = numbered(turnInputLimits.maxMessages + 1);
+
+const unansweredTexts = async () =>
+  (
+    await db
+      .select({ text: message.text })
+      .from(message)
+      .where(sql`${message.origin} = 'contact' and not ${message.botAnswered}`)
+  )
+    .map(({ text }) => text)
+    .sort();
+
+test("one turn answers every unanswered Contact message in a burst at the limit", async () => {
+  // The setup's message is the first of the burst.
+  const questions = numbered(turnInputLimits.maxMessages - 1);
+  const { model, sender, conversationId, worker, route } = await setupQuestions(questions);
   model.script({ text: "Respostas às perguntas." });
+  expect(await worker.run(conversationId)).toBe("sent");
+  expect(model.requests).toHaveLength(1);
+  expect(model.requests[0].messages.at(-1)).toEqual({
+    role: "user",
+    text: ["Quanto custa?", ...questions].join("\n\n"),
+  });
+  expect(sender.sent.map(({ text }) => text)).toEqual(["Respostas às perguntas."]);
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(false);
+});
+
+test.each([
+  ["too many messages", numbered(300)],
+  ["one message too long", ["a".repeat(turnInputLimits.maxCharacters)]],
+])("%s hand off with a notice, without the Model", async (_name, questions) => {
+  const { scope, clock, model, sender, conversationId, worker, repository, dependencies } =
+    await setupQuestions(questions);
+  expect(await worker.run(conversationId)).toBe("sent");
+  expect(model.requests).toHaveLength(0);
+  expect(sender.typing).toEqual([]);
+  expect(sender.sent.map(({ text }) => text)).toEqual([teamWillReply]);
+  expect(await repository.getConversation(conversationId)).toMatchObject({
+    owner: "team",
+    waiting: true,
+    handoffReason: "no_answer",
+  });
+  expect((await createMemberAlerts({ db, clock }, scope).list()).alerts).toMatchObject([
+    { kind: "handoff", conversationId },
+  ]);
+  expect(
+    await db
+      .select({
+        outcome: botTurnRecord.outcome,
+        handoffReason: botTurnRecord.handoffReason,
+        inputTokens: botTurnRecord.inputTokens,
+        modelDurationMs: botTurnRecord.modelDurationMs,
+      })
+      .from(botTurnRecord),
+  ).toEqual([
+    { outcome: "handoff", handoffReason: "no_answer", inputTokens: 0, modelDurationMs: null },
+  ]);
+  expect(await unansweredTexts()).toEqual([]);
+  // The notice is a Bot reply like any other.
+  expect(
+    await createBotAllowance({ ...dependencies, mailer: createTestMailer() }).status(scope),
+  ).toMatchObject({ used: 1 });
+});
+
+test("too much to answer hands off the same way while the Model is unavailable", async () => {
+  const { sender, conversationId, repository, dependencies } = await setupQuestions(tooMany);
+  await createLiveBot({ ...dependencies, model: null }).run(conversationId);
+  expect(sender.sent.map(({ text }) => text)).toEqual([teamWillReply]);
+  expect(await repository.getConversation(conversationId)).toMatchObject({
+    handoffReason: "no_answer",
+  });
+});
+
+test("too much to answer whose notice is not sent stays with the team and is never resent", async () => {
+  const { sender, conversationId, worker, repository } = await setupQuestions(tooMany);
+  sender.beforeAnswering(async () => {
+    throw new Error("connection lost after Meta accepted");
+  });
+  expect(await worker.run(conversationId)).toBe("handoff");
   await worker.run(conversationId);
-  const input = model.requests
-    .at(-1)!
-    .messages.map((entry) => ("text" in entry ? entry.text : ""))
-    .join("\n");
-  expect(input).toContain("Quanto custa?");
-  for (let index = 0; index < 55; index++) expect(input).toContain(`Pergunta ${index}.`);
+  expect(sender.sent).toHaveLength(1);
+  expect(await repository.getConversation(conversationId)).toMatchObject({
+    owner: "team",
+    handoffReason: "no_answer",
+  });
+  expect((await repository.listMessages(conversationId))!.messages.at(-1)).toMatchObject({
+    text: teamWillReply,
+    status: "failed",
+  });
+});
+
+test("too much to answer still waits for the Schedule, with the Bot in charge", async () => {
+  const { scope, clock, route, sender, conversationId, worker, repository } =
+    await setupQuestions(tooMany);
+  await saveTestSettings(createBotSettingsEditor({ db, clock }), scope, {
+    ...testBotSettings,
+    schedule: "outside_business_hours",
+  });
+  expect(await worker.run(conversationId)).toBe("skipped");
+  expect(sender.sent).toHaveLength(0);
+  expect(await repository.getConversation(conversationId)).toMatchObject({ owner: "bot" });
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(true);
+});
+
+test("after a burst too large to answer, a later turn's replay is bounded too", async () => {
+  const { scope, clock, model, conversationId, worker, write, dependencies } = await setupQuestions(
+    ["a".repeat(60_000)],
+  );
+  await worker.run(conversationId);
+  await createHandoffControls(dependencies).returnToBot(scope, conversationId);
+  clock.advance(60_000);
+  await write("E a barba?");
+  model.script({ text: "Fazemos barba." });
+  expect(await worker.run(conversationId)).toBe("sent");
+  const texts = model.requests[0].messages.map((entry) => ("text" in entry ? entry.text : ""));
+  expect(texts).toEqual(["E a barba?"]);
+});
+
+test("a message left unanswered for a service window is history, not a question to answer", async () => {
+  const { clock, route, model, sender, conversationId, worker, write, repository } =
+    await setupQuestions([]);
+  clock.advance(dayMs);
+  await write("Vocês fazem barba?");
+  model.script({ text: "Fazemos." });
+  expect(await worker.run(conversationId)).toBe("sent");
+  // The old one is not joined to the new one, and is marked for the Model.
+  expect(model.requests[0].instructions).toContain('starting with "[Earlier message]"');
+  expect(model.requests[0].messages).toEqual([
+    { role: "user", text: "[Earlier message] Quanto custa?" },
+    { role: "user", text: "Vocês fazem barba?" },
+  ]);
+  expect(sender.sent).toHaveLength(1);
+  // The reply settles both, so no later turn finds the old one.
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(false);
+  expect(await repository.getConversation(conversationId)).toMatchObject({
+    owner: "bot",
+    waiting: false,
+    handoffReason: null,
+  });
+});
+
+test("a message is still answered just before its service window closes", async () => {
+  const { clock, model, conversationId, worker, write } = await setupQuestions([]);
+  clock.advance(dayMs - 1);
+  await write("Vocês fazem barba?");
+  model.script({ text: "R$ 80, e fazemos barba." });
+  await worker.run(conversationId);
+  expect(model.requests[0].messages).toEqual([
+    { role: "user", text: "Quanto custa?\n\nVocês fazem barba?" },
+  ]);
+});
+
+test("weeks of messages left while the Bot was paused do not hand off the next one", async () => {
+  const { scope, clock, route, model, activation, sender, conversationId, worker, write } =
+    await setupQuestions([]);
+  await activation.setPaused(scope, true);
+  for (const question of numbered(60)) {
+    clock.advance(dayMs / 3);
+    await write(question);
+  }
+  await activation.setPaused(scope, false);
+  clock.advance(dayMs);
+  await write("Vocês fazem barba?");
+  model.script({ text: "Fazemos." });
+  expect(await worker.run(conversationId)).toBe("sent");
+  const { messages } = model.requests[0];
+  expect(messages.length).toBeLessThanOrEqual(20);
+  expect(messages.at(-1)).toEqual({ role: "user", text: "Vocês fazem barba?" });
+  // Nothing old reaches the Model unmarked.
+  for (const entry of messages.slice(0, -1))
+    expect(entry).toMatchObject({ text: expect.stringMatching(/^\[Earlier message\] /) });
+  expect(sender.sent.map(({ text }) => text)).toEqual(["Fazemos."]);
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(false);
+});
+
+test("a skipped turn settles nothing, however old", async () => {
+  const { scope, clock, route, activation, conversationId, worker, write } = await setupQuestions(
+    [],
+  );
+  clock.advance(dayMs);
+  await write("Vocês fazem barba?");
+  await activation.setPaused(scope, true);
+  expect(await worker.run(conversationId)).toBe("skipped");
+  expect(await unansweredTexts()).toEqual(["Quanto custa?", "Vocês fazem barba?"]);
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(true);
+});
+
+test("a turn with nothing left to answer leaves the old messages unanswered, even paused", async () => {
+  const { scope, clock, queue, activation, model, conversationId, worker, write } =
+    await setupQuestions([]);
+  clock.advance(dayMs);
+  await write(" ");
+  await activation.setPaused(scope, true);
+  expect(await worker.run(conversationId)).toBe("skipped");
+  expect(await unansweredTexts()).toEqual(["Quanto custa?"]);
+  await activation.setPaused(scope, false);
+  await write(" ");
+  expect(await worker.run(conversationId)).toBe("skipped");
+  // Whatever follow-up that enqueued ends there.
+  queue.take();
+  expect(await worker.run(conversationId)).toBe("skipped");
+  expect(queue.jobs).toEqual([]);
+  expect(await unansweredTexts()).toEqual(["Quanto custa?"]);
+  expect(model.requests).toHaveLength(0);
+});
+
+test("a message that grows too old between two attempts is marked on the second", async () => {
+  const { clock, model, conversationId, worker, write } = await setupQuestions([]);
+  clock.advance(dayMs - 1_000);
+  await write("Vocês fazem barba?");
+  model.script(new RetryableError("overloaded"), { text: "Fazemos." });
+  expect(await worker.run(conversationId, { attempt: 1 })).toBe("retry");
+  expect(model.requests[0].messages).toEqual([
+    { role: "user", text: "Quanto custa?\n\nVocês fazem barba?" },
+  ]);
+  clock.advance(2_000);
+  expect(await worker.run(conversationId, { attempt: 2 })).toBe("sent");
+  expect(model.requests[1].messages).toEqual([
+    { role: "user", text: "[Earlier message] Quanto custa?" },
+    { role: "user", text: "Vocês fazem barba?" },
+  ]);
+  expect(await unansweredTexts()).toEqual([]);
+});
+
+test("a turn with only old messages answers and settles nothing", async () => {
+  const { clock, route, model, sender, conversationId, worker } = await setupQuestions([]);
+  clock.advance(dayMs);
+  expect(await worker.run(conversationId)).toBe("skipped");
+  expect(model.requests).toHaveLength(0);
+  expect(sender.sent).toHaveLength(0);
+  expect(await db.select({ outcome: botTurnRecord.outcome }).from(botTurnRecord)).toEqual([
+    { outcome: "skipped" },
+  ]);
+  expect(await hasUnansweredContactMessages(db, route, conversationId)).toBe(true);
 });
 
 test("an unavailable Model outside Schedule skips without Handoff", async () => {
@@ -1705,6 +1946,25 @@ test("a Contact who keeps writing is answered once their first message reaches t
   expect(sender.sent).toHaveLength(1);
 });
 
+test("a burst waits for its last message even after older messages were left unanswered", async () => {
+  const { clock, model, sender, conversationId, queue, worker, write } = await setupBurst();
+  // The setup's message was never answered.
+  queue.take();
+  clock.advance(dayMs);
+  await write("Oi");
+  clock.advance(1_000);
+  await write("Vocês fazem barba?");
+  expect(await worker.run(conversationId)).toBe("waiting");
+  clock.advance(3_000);
+  model.script({ text: "Fazemos." });
+  expect(await worker.run(conversationId)).toBe("sent");
+  expect(model.requests[0].messages.at(-1)).toEqual({
+    role: "user",
+    text: "Oi\n\nVocês fazem barba?",
+  });
+  expect(sender.sent).toHaveLength(1);
+});
+
 test("a message arriving after the turn started gets its own delayed follow-up turn", async () => {
   const { route, clock, model, sender, queue, conversationId, deliver } = await setupBurst();
   const generate = model.generate;
@@ -1889,6 +2149,24 @@ test("the Contact's next message completes the put-off Handoff even when the mod
     waiting: true,
     handoffReason: "contact_request",
     contact: { name: "Ana" },
+  });
+  expect(await pendingHandoff(conversationId)).toBeNull();
+});
+
+test.each([
+  ["keeps the reason of the put-off Handoff", 0, "contact_request"],
+  ["ignores a put-off Handoff older than the context window", 8, "no_answer"],
+] as const)("too much to answer %s", async (_name, days, reason) => {
+  const { clock, model, sender, conversationId, worker, repository, reply } = await askedForName();
+  const requests = model.requests.length;
+  clock.advance(days * dayMs);
+  await reply("a".repeat(turnInputLimits.maxCharacters + 1));
+  await worker.run(conversationId);
+  expect(model.requests).toHaveLength(requests);
+  expect(sender.sent.at(-1)?.text).toBe(teamWillReply);
+  expect(await repository.getConversation(conversationId)).toMatchObject({
+    owner: "team",
+    handoffReason: reason,
   });
   expect(await pendingHandoff(conversationId)).toBeNull();
 });
