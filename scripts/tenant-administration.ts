@@ -92,7 +92,7 @@ try {
       console.error(
         "Há assinatura a cancelar e MERCADO_PAGO_ACCESS_TOKEN não está configurado neste ambiente.",
       );
-    if (!subscriptionCancelled)
+    else if (!subscriptionCancelled)
       console.error(
         "O cancelamento da assinatura no Mercado Pago falhou. A varredura tenta de novo a cada 30 minutos.",
       );

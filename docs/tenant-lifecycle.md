@@ -51,6 +51,9 @@ for recovery. A send already accepted by Meta cannot be recalled.
 If Meta is unavailable, the local stop remains in effect and the command exits
 with code **2**. Repeat the command or let the daily task retry the disconnection.
 Retries preserve the original cancellation timestamp and deletion deadline.
+The command also exits with code **2** when a canceled Tenant's Subscription could
+not be cancelled, at Mercado Pago or for lack of its access token
+([Billing](billing.md#cancelling)).
 Other failures exit with code **1**; success exits with code **0**.
 
 ## Reactivate within 30 days
