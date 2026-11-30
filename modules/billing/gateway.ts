@@ -29,6 +29,9 @@ export type ProviderPayment = {
   id: string;
   // The provider's own: `approved`, `rejected`, `refunded`, …
   status: string;
+  // Why, in the provider's own words: `reimbursed` on a `charged_back` one is
+  // a chargeback decided in our favour.
+  statusDetail?: string | null;
   amountCents: number;
   // When the charge was attempted: a `rejected` one starts the Grace period
   // from here.
@@ -90,6 +93,8 @@ export type SubscriptionGateway = {
   // credentials, throws.
   changeCard(id: string, change: { cardToken: string; resume: boolean }): Promise<GatewayAnswer>;
   fetchPayment(id: string): Promise<ProviderPayment>;
+  // The payments a chargeback disputes.
+  fetchChargebackPaymentIds(id: string): Promise<string[]>;
   // One monthly charge of a Subscription, and the payment that settled it.
   fetchAuthorizedPayment(id: string): Promise<{ subscriptionId: string; paymentId: string | null }>;
   // A Subscription's most recent monthly charge and its latest payment, or

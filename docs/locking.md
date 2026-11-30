@@ -256,11 +256,18 @@ there: ended alone, it would leave a Tenant that paid Suspended. It runs no
 Mercado Pago call, and holding the Tenant row it waits only for single
 statements on that `subscription` row, which hold nothing else. Starting a Grace period reads
 the Tenant row's `suspended_at` in a subquery, which takes no row lock.
+A chargeback or a refund that ends the Subscription is applied by `reverse` in
+one short transaction: it locks the Tenant row `for update` (rank 2), reads the
+Charges without locking them, ends the `subscription` row (rank 4) and Suspends
+the Tenant row it already holds. They commit together, and serialised with
+`recordCharge`, so a charge recorded at the same time can't lift the suspension.
+Only after it commits is the `preapproval` cancelled at Mercado Pago, and the
+returned state applied as a notification would.
 Changing the card (`changeCard`) also calls Mercado Pago first, then writes
 the `subscription` row's card with one `UPDATE` outside any transaction, then
 applies the returned state as a notification would.
 Cancelling (`cancelSubscription`, and `cancelForCanceledTenants` for canceled
-Tenants, which first writes `reconciled_at`, and puts it back like
+Tenants and for Subscriptions a chargeback or a refund ended, which first writes `reconciled_at`, and puts it back like
 reconciliation does) calls `disown`, then re-reads and applies the `preapproval` as a notification would, then
 writes the `subscription` row's `paid_until` with a single `UPDATE` outside any
 transaction, then calls Mercado Pago and applies the returned state. The canceled-Tenant query joins

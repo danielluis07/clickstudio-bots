@@ -6,7 +6,11 @@ import { cancelledStatus, pausedStatus } from "@/modules/billing/provider-status
 // Why a Tenant is Suspended, which decides what its owner is asked to do:
 // subscribe, change the card, wait, or subscribe again.
 export type SuspensionCause =
-  "trial_ended" | "charge_unpaid" | "awaiting_charge" | "subscription_cancelled";
+  | "trial_ended"
+  | "charge_unpaid"
+  | "awaiting_charge"
+  | "subscription_cancelled"
+  | "charge_reversed";
 
 // Why a Suspended Tenant is. Only its current Subscription's own Charges
 // count: not those of one it replaced, nor of a duplicate. A refusal while
@@ -20,6 +24,7 @@ export const readSuspensionCause = async (
     .select({
       status: subscription.status,
       graceEndsAt: subscription.graceEndsAt,
+      reversedAt: subscription.reversedAt,
       lastChargedAt: subscription.lastChargedAt,
       chargeStatus: subscriptionCharge.status,
       chargedAt: subscriptionCharge.chargedAt,
@@ -36,6 +41,7 @@ export const readSuspensionCause = async (
     .orderBy(desc(subscriptionCharge.chargedAt), desc(subscriptionCharge.mercadoPagoId))
     .limit(1);
   if (!latest) return "trial_ended";
+  if (latest.reversedAt) return "charge_reversed";
   if (latest.status === cancelledStatus) return "subscription_cancelled";
   const { chargedAt, lastChargedAt } = latest;
   const refused =

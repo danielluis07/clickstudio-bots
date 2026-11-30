@@ -35,6 +35,9 @@ export const subscription = pgTable("subscription", {
   // When the owner (or a canceled Tenant) last asked to cancel. Whatever was
   // created before it is never adopted (#292). Kept when the row is replaced.
   disownedAt: timestamp("disowned_at", { withTimezone: true }),
+  // When a chargeback, or a full refund of its latest paid Charge, ended it
+  // (#298): it pays for nothing any more, and is cancelled at Mercado Pago.
+  reversedAt: timestamp("reversed_at", { withTimezone: true }),
   // The latest successful charge seen, so a failure from before it (a
   // replayed notification) starts no Grace period.
   lastChargedAt: timestamp("last_charged_at", { withTimezone: true }),
@@ -106,7 +109,8 @@ export const subscriptionCharge = pgTable(
     // The preapproval it charged, which may since have been replaced, or
     // cancelled as a duplicate. Null only for one stored before this column.
     subscriptionMercadoPagoId: text("subscription_mercado_pago_id"),
-    // Mercado Pago's own status: `approved`, `rejected`, `refunded`, …
+    // Mercado Pago's own status: `approved`, `rejected`, `refunded`, …, except
+    // a chargeback decided in our favour (`modules/billing/charge-status.ts`).
     status: text("status").notNull(),
     amountCents: integer("amount_cents").notNull(),
     // When the charge was attempted.

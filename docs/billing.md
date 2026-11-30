@@ -10,7 +10,8 @@ Issues: [#253](https://github.com/danielluis07/clickstudio-bots/issues/253) (par
 [#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings),
 [#292](https://github.com/danielluis07/clickstudio-bots/issues/292) (Subscription attempts),
 [#293](https://github.com/danielluis07/clickstudio-bots/issues/293) (refused cards and failed calls),
-[#297](https://github.com/danielluis07/clickstudio-bots/issues/297) (the sweep's time for Mercado Pago).
+[#297](https://github.com/danielluis07/clickstudio-bots/issues/297) (the sweep's time for Mercado Pago),
+[#298](https://github.com/danielluis07/clickstudio-bots/issues/298) (refunds and chargebacks).
 Decision: [ADR 0012](adr/0012-mercado-pago-subscriptions-with-card-payment-brick.md).
 Terms: `GLOSSARY.md` → Billing.
 
@@ -87,7 +88,8 @@ marks a Tenant Suspended (`organization.suspended_at`) once its Trial has ended
 and it doesn't pay for the Plan (`paysForPlan` in
 `modules/billing/subscriptions.ts`). A Tenant pays for the Plan while it has
 a Subscription whose Mercado Pago status is `authorized` and no overdue
-charge, or a [Grace period](#grace-period) still running. So a Tenant is
+charge, or a [Grace period](#grace-period) still running, unless
+[a chargeback or a refund](#refunds-and-chargebacks) ended it. So a Tenant is
 Suspended when its Trial ends without a Subscription, when its Grace period
 ends unpaid, and when Mercado Pago cancels or pauses its Subscription (at the
 end of the Grace period if one is running). Canceled Tenants are left alone.
@@ -111,6 +113,7 @@ Suspended or billing is off. The banner and the billing page use it:
 
 | Cause | When | The owner is asked to |
 | --- | --- | --- |
+| `charge_reversed` | A Subscription that [a chargeback or a refund](#refunds-and-chargebacks) ended, whatever its status | subscribe again, once it is `cancelled` |
 | `trial_ended` | No Subscription | subscribe |
 | `charge_unpaid` | A Subscription that isn't `cancelled`, with a Grace period (even one that ended), `paused`, or whose latest Charge was refused | change the card |
 | `awaiting_charge` | Any other Subscription that isn't `cancelled`: just made, not confirmed yet, or with a retry under way | wait |
@@ -378,7 +381,7 @@ so leave it unresolved and look again until the Tenant is gone.
 ## Mercado Pago notifications
 
 `POST /api/webhooks/mercado-pago` receives the `subscription_preapproval`,
-`subscription_authorized_payment` and `payment` topics:
+`subscription_authorized_payment`, `payment` and `topic_chargebacks_wh` topics:
 
 1. **Signature.** `x-signature` is `ts=<seconds>,v1=<hex>`: the HMAC-SHA256,
    keyed with `MERCADO_PAGO_WEBHOOK_SECRET`, of
@@ -392,7 +395,8 @@ so leave it unresolved and look again until the Tenant is gone.
    documented to be re-signed, and a replay changes nothing.
 2. **Fetch, never trust the body.** The topic decides what is fetched:
    `GET /preapproval/{id}`, `GET /authorized_payments/{id}` and then its
-   payment, or `GET /v1/payments/{id}`. A `preapproval` we don't know is
+   payment, `GET /v1/payments/{id}`, or `GET /v1/chargebacks/{id}` and then
+   each payment it disputes. A `preapproval` we don't know is
    [adopted or cancelled](#subscription-attempts) if it is ours, and ignored
    if it isn't, as are other topics.
 3. **Apply idempotently.** A preapproval's state is stored unless a newer
@@ -447,6 +451,64 @@ payment, so the refusal is missing from the history.
 
 There is no nota fiscal. Mercado Pago emails its own receipt to the payer
 email.
+
+## Refunds and chargebacks
+
+What each status of a Charge of the Tenant's current Subscription does:
+
+| Mercado Pago's status | Stored as, shown as | Effect | Alert |
+| --- | --- | --- | --- |
+| `approved` | the same, "Aprovado" | Ends a Grace period and a suspension. A partial refund (`partially_refunded`) keeps this status and changes nothing | none |
+| `rejected` | the same, "Recusado" | Starts the [Grace period](#grace-period) | none |
+| `pending`, `in_process`, `authorized`, `cancelled` | the same | None | none |
+| `in_mediation` | the same, "Em disputa" | None: it may still be decided in our favour | `billing_charge_disputed` |
+| `charged_back`, under way or lost | the same, "Contestado" | **Ends the Subscription**, whichever month it paid for | `billing_charged_back` |
+| `charged_back` with the detail `reimbursed` (won) | `charged_back_reimbursed`, "Contestação encerrada" | None. It restores nothing: a cancelled `preapproval` can't be resumed, so the owner subscribes again | none |
+| `refunded`, the latest paid Charge | the same, "Estornado" | **Ends the Subscription**: the month is no longer paid for | none, a person made it |
+| `refunded`, an older month | the same, "Estornado" | None | none |
+
+A refund can't say why it was made: **a goodwill refund of the latest month
+stops the Bot too.** To give money back and keep the Bot, make a partial refund.
+
+**Ending the Subscription** (`reverse` in `modules/billing/subscriptions.ts`):
+
+1. In one transaction, `subscription.reversed_at` is set, any Grace period and
+   `paid_until` are dropped, `disowned_at` is set (nothing an earlier attempt
+   left at Mercado Pago is [adopted](#subscription-attempts)) and the Tenant is
+   Suspended at once. It isn't Suspended with billing off, when it is canceled,
+   or while its Trial is still running (one the administrator extended): then
+   the sweep Suspends it when the Trial ends.
+2. The `preapproval` is cancelled, so the card isn't charged again. If that
+   fails, `billing_cancel_failed` is reported and the sweep's
+   `cancel-canceled-tenant-subscriptions` task tries again, with billing on or
+   off. Until it succeeds the owner can't change the card or subscribe again.
+   What the sweep itself finds is cancelled by that task too.
+
+A Charge made before the cancellation lifts nothing. It is reported as
+`billing_charged_after_reversal`, and **a person must refund it**.
+
+**Subscribing again** needs no administrator. There is no paid month left, so
+the card is charged at once (or at the end of a Trial still running), and that
+Charge lifts the suspension.
+
+**Only the current Subscription's Charges count.** A refund or a chargeback of
+a replaced Subscription's Charge, or of a duplicate's, changes only the
+history. A chargeback of one is alerted all the same.
+
+**Repeated and out-of-order notifications.** `reversed_at` is set once, so
+later ones end nothing more. A read older than the stored one
+(`date_last_updated`) neither ends nor alerts anything. A repeated one alerts
+again, into the same Sentry issue (one per Tenant and kind), so an alert isn't
+lost when a notification is interrupted. Alerts carry the Tenant's id only,
+nothing of the card, the payer or the payment.
+
+**The latest paid Charge** is the one with no newer stored Charge that was paid
+and not refunded, and no newer `last_charged_at`, which may be known before the
+Charge is. Mercado Pago's two times for one charge may differ, so under a day
+apart they are the same one.
+
+The sweep doesn't look for a lost refund or chargeback notification: Mercado
+Pago's retries are what recovers one.
 
 ## Grace period
 
@@ -601,7 +663,8 @@ webhook answers 503. Without the secret, the webhook answers 503.
 In Suas integrações → Webhooks, point each environment at
 `<APP_URL>/api/webhooks/mercado-pago` and enable `subscription_preapproval`
 (Planos e assinaturas), `payment` ("Pagamentos (legacy)") and
-`subscription_authorized_payment` if the panel offers it.
+`subscription_authorized_payment` if the panel offers it, and
+`topic_chargebacks_wh` (Contestações).
 
 ### Testing with test cards
 
@@ -713,6 +776,20 @@ Node SDK's source. None of it was tried in the sandbox:
   404 for a payment's or a charge's `preapproval` is ignored, unless the payment
   names one of our Tenants. Anything else is ignored too if the payment names
   another application's reference, and retried if not.
+
+Checked on 2026-11-30, for refunds and chargebacks, in the developer docs. None
+of it was tried in the sandbox:
+
+- **A won chargeback**: the payment stays `charged_back`, and its
+  `status_detail` goes from `in_process` to `reimbursed` (won) or `settled`
+  (lost). Confirm that `date_last_updated` moves when only the detail changes.
+- **A partial refund**: the payment stays `approved`, with the detail
+  `partially_refunded`.
+- **Chargeback notifications**: `topic_chargebacks_wh` is sent when one is
+  created or changes, and `GET /v1/chargebacks/{id}` names its payments.
+  Whether the `payment` topic is always sent too isn't documented, so either is
+  enough. Confirm that the answer's `payments` holds plain ids, and that a
+  Subscription's payment is covered by this topic.
 
 Not settled, for [refused cards](#refused-card-or-failed-call):
 

@@ -14,6 +14,8 @@ export type TestSubscriptionGateway = SubscriptionGateway & {
   // Mercado Pago's own records, which tests change to simulate its side.
   subscriptions: Map<string, ProviderSubscription>;
   payments: Map<string, ProviderPayment>;
+  // The payments each chargeback disputes.
+  chargebacks: Map<string, string[]>;
   // In the order Mercado Pago made them.
   authorizedPayments: Map<string, { subscriptionId: string; paymentId: string | null }>;
   rejectNext(): void;
@@ -39,6 +41,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
   const subscriptions = new Map<string, ProviderSubscription>();
   const payments = new Map<string, ProviderPayment>();
   const authorizedPayments: TestSubscriptionGateway["authorizedPayments"] = new Map();
+  const chargebacks: TestSubscriptionGateway["chargebacks"] = new Map();
   const searches: TestSubscriptionGateway["searches"] = [];
   let reject = false;
   let loseAnswer = false;
@@ -63,6 +66,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     searches,
     subscriptions,
     payments,
+    chargebacks,
     authorizedPayments,
     rejectNext: () => {
       reject = true;
@@ -168,6 +172,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
       return { ok: true, subscription: structuredClone(updated) };
     },
     fetchPayment: async (id) => found(payments, id),
+    fetchChargebackPaymentIds: async (id) => found(chargebacks, id),
     fetchAuthorizedPayment: async (id) => found(authorizedPayments, id),
     fetchPaymentIds: async (subscriptionId) =>
       [...authorizedPayments.values()].flatMap((charge) =>

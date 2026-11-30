@@ -3,6 +3,8 @@ import {
   asc,
   desc,
   eq,
+  gt,
+  inArray,
   isNotNull,
   isNull,
   lt,
@@ -12,7 +14,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import type { Database } from "@/db/database";
+import type { Database, Transaction } from "@/db/database";
 import { organization, subscription, subscriptionCharge } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
@@ -21,9 +23,17 @@ import {
   annotateError,
   logError,
   reportDiagnostic,
+  reportError,
   type Diagnostics,
 } from "@/platform/diagnostics";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
+import {
+  chargedBackStatus,
+  chargeStatusOf,
+  disputedStatus,
+  paidStatuses,
+  refundedStatus,
+} from "@/modules/billing/charge-status";
 import { createUnlimitedBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
 import { readSuspensionCause } from "@/modules/billing/suspension";
@@ -53,12 +63,13 @@ export const hasActiveSubscription = sql<boolean>`exists(
 // Whether the Tenant row's Tenant pays for the Plan at `now`: its
 // Subscription is active with no charge overdue, a failed charge's Grace
 // period is still running, or it was cancelled by us with part of the month
-// already paid for left. A Subscription Mercado Pago cancels or pauses once
+// already paid for left. One that a chargeback or a refund ended
+// pays for nothing. A Subscription Mercado Pago cancels or pauses once
 // its retries are used up pays for nothing after its Grace period. For
 // statements on `organization`.
 export const paysForPlan = (now: Date) => sql<boolean>`exists(
   select 1 from ${subscription}
-  where ${subscription.tenantId} = ${organization.id} and (
+  where ${subscription.tenantId} = ${organization.id} and ${subscription.reversedAt} is null and (
     ${subscription.graceEndsAt} > ${now.toISOString()}::timestamptz
     or (${subscription.status} = ${activeStatus} and ${subscription.graceEndsAt} is null)
     or (${subscription.status} = ${cancelledStatus} and ${subscription.paidUntil} > ${now.toISOString()}::timestamptz)
@@ -79,6 +90,10 @@ const isCardCheck = (row: { amountCents: number }, amountCents: number) =>
 // Brick showed, when it gives them, kept only to show the owner which card
 // pays.
 export type BrickCard = { cardToken: string; lastFourDigits?: string | null };
+
+// Mercado Pago's two times for one charge (the payment's and the
+// preapproval's) may differ a little. Further apart is another month's.
+const sameChargeMs = 24 * 60 * 60 * 1000;
 
 // How many Subscriptions one sweep run re-reads at most (ADR 0007).
 const reconcileBatch = 100;
@@ -168,6 +183,10 @@ export const createSubscriptions = ({
   const mayStillCharge = (stored: { status: string } | null) =>
     Boolean(stored) && stored!.status !== cancelledStatus;
 
+  // One that a chargeback or a refund ended is only waiting to be cancelled.
+  const mayChangeCard = (stored: { status: string; reversedAt: Date | null } | null) =>
+    mayStillCharge(stored) && !stored!.reversedAt;
+
   // Until when the Tenant's Bot replies, as the owner should read it: for a
   // cancelled Subscription, the end of the month already paid for or of its
   // Grace period; for one still charged, the date it would be if cancelled
@@ -179,10 +198,11 @@ export const createSubscriptions = ({
       nextChargeAt: Date | null;
       graceEndsAt: Date | null;
       paidUntil: Date | null;
+      reversedAt: Date | null;
     },
     suspended: boolean,
   ) => {
-    if (suspended) return null;
+    if (suspended || stored.reversedAt) return null;
     const end =
       stored.status === cancelledStatus
         ? (stored.paidUntil ?? stored.graceEndsAt)
@@ -213,7 +233,8 @@ export const createSubscriptions = ({
   // the charge is reported only after the sweep Suspended the Tenant. Without
   // a Grace period it ends a suspension that began before it. The card check
   // Mercado Pago makes when subscribing is smaller, and a charge from before
-  // either (a replayed notification) settles nothing. The three writes happen
+  // either (a replayed notification) settles nothing. Nor does any charge of
+  // one that a chargeback or a refund ended. The three writes happen
   // together, holding the Tenant row first (docs/locking.md): whether the
   // suspension ends depends on the Grace period still being there.
   const recordCharge = async (row: OurSubscription, charge: ChargeAttempt) => {
@@ -222,6 +243,11 @@ export const createSubscriptions = ({
     const tenant = eq(organization.id, row.tenantId);
     await db.transaction(async (tx) => {
       await tx.select({ id: organization.id }).from(organization).where(tenant).for("update");
+      const [current] = await tx
+        .select({ reversedAt: subscription.reversedAt })
+        .from(subscription)
+        .where(ours);
+      if (!current || current.reversedAt) return;
       const endedGrace = await tx
         .update(subscription)
         .set({ graceEndsAt: null })
@@ -258,6 +284,7 @@ export const createSubscriptions = ({
             and(
               eq(subscription.mercadoPagoId, row.mercadoPagoId),
               isNull(subscription.graceEndsAt),
+              isNull(subscription.reversedAt),
               or(isNull(subscription.lastChargedAt), lt(subscription.lastChargedAt, failure.at)),
               notExists(
                 db
@@ -299,13 +326,24 @@ export const createSubscriptions = ({
   // A payment's state as a stored Charge, and the guard that keeps an older
   // read from overwriting a newer one.
   const chargeValues = (payment: ProviderPayment) => ({
-    status: payment.status,
+    status: chargeStatusOf(payment),
     amountCents: payment.amountCents,
     chargedAt: payment.createdAt,
     providerModifiedAt: payment.modifiedAt,
   });
   const notNewerThan = (payment: ProviderPayment) =>
     lte(subscriptionCharge.providerModifiedAt, payment.modifiedAt);
+
+  // Tells the platform administrator that a Charge is disputed or was charged
+  // back, naming the Tenant and nothing of the payment. Repeated with its
+  // notification, so an interrupted one isn't lost; Sentry groups them.
+  const alertDispute = async (tenantId: string, payment: ProviderPayment) => {
+    const status = chargeStatusOf(payment);
+    if (status === disputedStatus)
+      await reportDiagnostic(diagnostics, { kind: "billing_charge_disputed", tenantId });
+    else if (status === chargedBackStatus)
+      await reportDiagnostic(diagnostics, { kind: "billing_charged_back", tenantId });
+  };
 
   // Stores the Charge for the owner's payment history, unless a newer state
   // of it is already stored. Returns whether it stored one: a card check isn't.
@@ -326,12 +364,15 @@ export const createSubscriptions = ({
 
   // A payment that is no longer one of our Subscriptions' (it charged one
   // the owner has since replaced) still updates its stored Charge, so a
-  // later refund shows. It stores nothing new.
-  const refreshStoredCharge = (payment: ProviderPayment) =>
-    db
+  // later refund shows. It stores nothing new, and ends no Subscription.
+  const refreshStoredCharge = async (payment: ProviderPayment) => {
+    const [stored] = await db
       .update(subscriptionCharge)
       .set(chargeValues(payment))
-      .where(and(eq(subscriptionCharge.mercadoPagoId, payment.id), notNewerThan(payment)));
+      .where(and(eq(subscriptionCharge.mercadoPagoId, payment.id), notNewerThan(payment)))
+      .returning({ tenantId: subscriptionCharge.tenantId });
+    if (stored) await alertDispute(stored.tenantId, payment);
+  };
 
   const isStoredCharge = async (payment: ProviderPayment) => {
     const [stored] = await db
@@ -341,14 +382,134 @@ export const createSubscriptions = ({
     return Boolean(stored);
   };
 
+  // Whether the refunded payment is the latest paid Charge: refunding an older
+  // month leaves the current one paid.
+  const isLatestPaid = async (
+    tx: Transaction,
+    row: OurSubscription,
+    lastChargedAt: Date | null,
+    payment: ProviderPayment,
+  ) => {
+    const paidAt = payment.approvedAt ?? payment.createdAt;
+    if (lastChargedAt && lastChargedAt.getTime() > paidAt.getTime() + sameChargeMs) return false;
+    const [newer] = await tx
+      .select({ id: subscriptionCharge.id })
+      .from(subscriptionCharge)
+      .where(
+        and(
+          eq(subscriptionCharge.subscriptionMercadoPagoId, row.mercadoPagoId),
+          inArray(subscriptionCharge.status, paidStatuses),
+          gt(subscriptionCharge.chargedAt, payment.createdAt),
+        ),
+      )
+      .limit(1);
+    return !newer;
+  };
+
+  // Ends the Subscription after a chargeback of any of its Charges, or a full
+  // refund of the latest paid one (#298). Only the first does anything: the
+  // Subscription pays for nothing any more, what the Tenant's attempts left at
+  // Mercado Pago before this is never adopted, and the Tenant is Suspended at
+  // once unless its Trial is still running. The transaction holds the Tenant
+  // row first (docs/locking.md), and Mercado Pago is called after it.
+  const reverse = async (row: OurSubscription, payment: ProviderPayment) => {
+    const status = chargeStatusOf(payment);
+    if (status !== chargedBackStatus && status !== refundedStatus) return;
+    const ours = eq(subscription.mercadoPagoId, row.mercadoPagoId);
+    const tenant = eq(organization.id, row.tenantId);
+    await db.transaction(async (tx) => {
+      await tx.select({ id: organization.id }).from(organization).where(tenant).for("update");
+      const [current] = await tx
+        .select({
+          reversedAt: subscription.reversedAt,
+          lastChargedAt: subscription.lastChargedAt,
+        })
+        .from(subscription)
+        .where(ours);
+      if (!current || current.reversedAt) return;
+      if (
+        status === refundedStatus &&
+        !(await isLatestPaid(tx, row, current.lastChargedAt, payment))
+      )
+        return;
+      const now = clock.now();
+      await tx
+        .update(subscription)
+        .set({ reversedAt: now, graceEndsAt: null, paidUntil: null, disownedAt: now })
+        .where(ours);
+      if (!enabled) return;
+      await tx
+        .update(organization)
+        .set({ suspendedAt: now })
+        .where(
+          and(
+            tenant,
+            isNull(organization.suspendedAt),
+            isNull(organization.canceledAt),
+            lte(organization.trialEndsAt, now),
+          ),
+        );
+    });
+  };
+
+  // Mercado Pago charged a Subscription after a chargeback or a refund ended
+  // it, before it could be cancelled. It settles nothing, so a person must
+  // refund it.
+  const reportChargedAfterReversal = async (row: OurSubscription, chargedAt: Date) => {
+    const [after] = await db
+      .select({ id: subscription.id })
+      .from(subscription)
+      .where(
+        and(
+          eq(subscription.mercadoPagoId, row.mercadoPagoId),
+          lt(subscription.reversedAt, chargedAt),
+        ),
+      );
+    if (after)
+      await reportDiagnostic(diagnostics, {
+        kind: "billing_charged_after_reversal",
+        tenantId: row.tenantId,
+      });
+  };
+
   // A charge of one of our Subscriptions: an approved one may end the Grace
-  // period and the suspension, a rejected one starts the Grace period.
+  // period and the suspension, a rejected one starts the Grace period, and a
+  // chargeback or a full refund may end the Subscription. A read older than
+  // the one stored ends and alerts nothing.
   const applyPayment = async (row: OurSubscription, payment: ProviderPayment) => {
-    await storeCharge(row, payment);
-    if (payment.status === "approved" && payment.approvedAt)
+    const stored = await storeCharge(row, payment);
+    if (stored) {
+      await reverse(row, payment);
+      await alertDispute(row.tenantId, payment);
+    }
+    if (payment.status === "approved" && payment.approvedAt) {
       await recordCharge(row, { at: payment.approvedAt, amountCents: payment.amountCents });
-    else if (payment.status === "rejected")
+      if (stored) await reportChargedAfterReversal(row, payment.approvedAt);
+    } else if (payment.status === "rejected")
       await recordFailedCharge(row, { at: payment.createdAt, amountCents: payment.amountCents });
+  };
+
+  // Cancels a Subscription that a chargeback or a refund ended, so the card is
+  // never charged again. A failure is reported and left to the sweep.
+  const cancelReversed = async ({ tenantId, mercadoPagoId }: OurSubscription) => {
+    const [waiting] = await db
+      .select({ id: subscription.id })
+      .from(subscription)
+      .where(
+        and(
+          eq(subscription.mercadoPagoId, mercadoPagoId),
+          isNotNull(subscription.reversedAt),
+          ne(subscription.status, cancelledStatus),
+        ),
+      );
+    if (!waiting) return;
+    try {
+      await applySubscription(
+        await config!.gateway.updateSubscription(mercadoPagoId, { status: "cancelled" }),
+      );
+    } catch (error) {
+      await reportError(diagnostics, "billing_cancel_failed", error, { tenantId });
+    }
   };
 
   // A payment notification: refreshes the Subscription, then applies the
@@ -356,6 +517,7 @@ export const createSubscriptions = ({
   const settle = async (row: OurSubscription, payment: ProviderPayment) => {
     await applySubscription(await config!.gateway.fetchSubscription(row.mercadoPagoId));
     await applyPayment(row, payment);
+    await cancelReversed(row);
     if (payment.status === "rejected") await onRefusedCharge(row.tenantId);
   };
 
@@ -369,6 +531,7 @@ export const createSubscriptions = ({
     applySubscription,
     applyPayment,
     storeCharge,
+    alertDispute,
   });
 
   // The Subscription a payment charged, when only its external reference says
@@ -413,7 +576,12 @@ export const createSubscriptions = ({
         return attempts.recordUnwantedCharge(unknown.tenantId, unknown.provider, payment);
       const row = await ourSubscription(charged);
       if (row) return settle(row, payment);
-      if (unknown?.settlement === "replaced") return void (await refreshStoredCharge(payment));
+      if (unknown?.settlement === "replaced") {
+        // One never stored has nothing to refresh, but is told of all the same.
+        if (await isStoredCharge(payment)) await refreshStoredCharge(payment);
+        else await alertDispute(unknown.tenantId, payment);
+        return;
+      }
     }
     await refreshStoredCharge(payment);
     const tenantId = await attempts.tenantNamed(reference);
@@ -447,7 +615,10 @@ export const createSubscriptions = ({
       .innerJoin(organization, eq(organization.id, subscription.tenantId))
       .where(ours);
     const paidUntil = stored?.graceEndsAt || stored?.suspendedAt ? null : current.nextChargeAt;
-    await db.update(subscription).set({ paidUntil }).where(ours);
+    await db
+      .update(subscription)
+      .set({ paidUntil })
+      .where(and(ours, isNull(subscription.reversedAt)));
     await applySubscription(
       await config!.gateway.updateSubscription(mercadoPagoId, { status: "cancelled" }),
     );
@@ -470,7 +641,7 @@ export const createSubscriptions = ({
         // Whether the card form shows.
         canSubscribe: canSubscribeOver(stored),
         // Whether "Alterar cartão" shows.
-        canChangeCard: mayStillCharge(stored),
+        canChangeCard: mayChangeCard(stored),
         // Whether "Cancelar assinatura" shows.
         canCancel: mayStillCharge(stored),
         subscription: stored && {
@@ -602,7 +773,7 @@ export const createSubscriptions = ({
       if (!(await canManage(scope))) return forbidden;
       if (!config) return { ok: false as const, error: "unavailable" as const };
       const stored = await storedSubscription(scope.tenantId);
-      if (!stored || !mayStillCharge(stored))
+      if (!stored || !mayChangeCard(stored))
         return { ok: false as const, error: "no_subscription" as const };
 
       const changed = await config.gateway.changeCard(stored.mercadoPagoId, {
@@ -650,7 +821,8 @@ export const createSubscriptions = ({
 
     // A canceled Tenant (`organization.canceled_at`) is never charged again:
     // its Subscription is cancelled at Mercado Pago, keeping the paid period
-    // in case the Tenant is reactivated. Run by the cancel command right away
+    // in case the Tenant is reactivated. So is any Tenant's that a chargeback
+    // or a refund ended, with no paid period. Run by the cancel command right away
     // and by every sweep, with billing on or off, so one Mercado Pago failed
     // to cancel is retried, not dropped. Like `reconcile`, the first failure
     // ends the run and is rethrown, what the budget has no time for waits for
@@ -660,7 +832,7 @@ export const createSubscriptions = ({
     // all. Returns how many it cancelled.
     async cancelForCanceledTenants() {
       const toCancel = and(
-        isNotNull(organization.canceledAt),
+        or(isNotNull(organization.canceledAt), isNotNull(subscription.reversedAt)),
         ne(subscription.status, cancelledStatus),
       );
       if (!config) {
@@ -716,6 +888,12 @@ export const createSubscriptions = ({
       } else if (type === "payment") {
         const payment = await gateway.fetchPayment(id);
         await receivePayment(payment, payment.subscriptionId);
+      } else if (type === "topic_chargebacks_wh") {
+        // Whether the disputed payment is always notified too isn't documented.
+        for (const paymentId of await gateway.fetchChargebackPaymentIds(id)) {
+          const payment = await gateway.fetchPayment(paymentId);
+          await receivePayment(payment, payment.subscriptionId);
+        }
       }
     },
 

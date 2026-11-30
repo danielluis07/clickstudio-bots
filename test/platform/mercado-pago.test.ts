@@ -323,6 +323,7 @@ describe("Mercado Pago gateway", () => {
     const payment = {
       id: 1234567890,
       status: "approved",
+      status_detail: "accredited",
       transaction_amount: 99.9,
       date_created: "2026-12-01T09:59:58.000-03:00",
       date_approved: "2026-12-01T10:00:00.000-03:00",
@@ -339,6 +340,7 @@ describe("Mercado Pago gateway", () => {
     expect(await gateway.fetchPayment("1234567890")).toEqual({
       id: "1234567890",
       status: "approved",
+      statusDetail: "accredited",
       amountCents: 9990,
       createdAt: new Date("2026-12-01T12:59:58Z"),
       approvedAt: new Date("2026-12-01T13:00:00Z"),
@@ -348,6 +350,15 @@ describe("Mercado Pago gateway", () => {
     });
     expect((await gateway.fetchPayment("2")).subscriptionId).toBeNull();
     expect(requests[0].url).toBe("https://api.mercadopago.com/v1/payments/1234567890");
+  });
+
+  test("reads the payments a chargeback disputes", async () => {
+    const { gateway, requests } = gatewayAnswering(() =>
+      Response.json({ id: "217000087654321000", payments: [1234567890], amount: 99.9 }),
+    );
+
+    expect(await gateway.fetchChargebackPaymentIds("217000087654321000")).toEqual(["1234567890"]);
+    expect(requests[0].url).toBe("https://api.mercadopago.com/v1/chargebacks/217000087654321000");
   });
 
   test("reads an authorized payment's Subscription and payment", async () => {
