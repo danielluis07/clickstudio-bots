@@ -18,6 +18,7 @@ import {
   hasUnansweredContactMessages,
   readBotEligibility,
   recordMessageStatus,
+  recordNumberChange,
   recordInboundTextMessage,
 } from "@/modules/conversations";
 import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
@@ -477,6 +478,51 @@ suite("live turns on real Postgres", () => {
     expect(await deletion!).toEqual({ ok: true });
     // Only its BSUID says it is the deleted Contact's.
     await recordInboundTextMessage(db, route, inboundFrom("551199990004", "BR.new", 2));
+    expect(await db.select({ id: contact.id }).from(contact).where(ofTenant)).toEqual(before);
+  });
+
+  test("deleting a Contact whose number changes meanwhile bars the new addresses", async () => {
+    const { db, scope, route, clock, dependencies } = await setup();
+    const ofTenant = eq(contact.tenantId, scope.tenantId);
+    const before = await db.select({ id: contact.id }).from(contact).where(ofTenant);
+    const seconds = (offset: number) => new Date(clock.now().getTime() - 60_000 + offset * 1000);
+    const receive = (from: string | null, bsuid: string, offset: number) =>
+      recordInboundTextMessage(db, route, {
+        wamid: crypto.randomUUID(),
+        from,
+        bsuid,
+        profileName: null,
+        text: "Oi",
+        sentAt: seconds(offset),
+      });
+    await receive("5511999990005", "BR.before", 0);
+    const [{ id: contactId }] = await db
+      .select({ id: contact.id })
+      .from(contact)
+      .where(and(ofTenant, eq(contact.bsuid, "BR.before")));
+    let deletion: ReturnType<typeof deleteContact>;
+    // The deletion reads the old addresses, then waits for their locks while
+    // the change that holds them commits the new ones.
+    await db.transaction(async (tx) => {
+      await recordNumberChange(tx, route, {
+        previousBsuid: "BR.before",
+        bsuid: "BR.after",
+        phone: null,
+        changedAt: seconds(1),
+        receivedAt: seconds(2),
+      });
+      deletion = deleteContact({
+        db,
+        scope,
+        clock,
+        notifier: dependencies.notifier,
+        contactId,
+      });
+      await lockWaiters(1);
+    });
+    expect(await deletion!).toEqual({ ok: true });
+    await receive(null, "BR.after", 3);
+    await receive("5511999990005", "BR.before", 1);
     expect(await db.select({ id: contact.id }).from(contact).where(ofTenant)).toEqual(before);
   });
 });

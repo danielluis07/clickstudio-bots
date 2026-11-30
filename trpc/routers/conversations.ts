@@ -60,6 +60,7 @@ const replyFailures = {
   invalid: { code: "BAD_REQUEST", message: "invalid" },
   not_found: { code: "NOT_FOUND", message: "not_found" },
   window_closed: { code: "PRECONDITION_FAILED", message: "window_closed" },
+  unreachable: { code: "PRECONDITION_FAILED", message: "unreachable" },
   channel_unavailable: { code: "PRECONDITION_FAILED", message: "channel_unavailable" },
   send_failed: { code: "BAD_GATEWAY", message: "send_failed" },
 } as const;
@@ -116,6 +117,7 @@ const handoffProcedure = (command: Exclude<keyof HandoffControls, "bulkReturnToB
     .mutation(async ({ ctx, input }) => {
       unwrap(await ctx.handoff[command](ctx.scope, input.conversationId), {
         not_found: "NOT_FOUND",
+        unreachable: "PRECONDITION_FAILED",
       });
     });
 

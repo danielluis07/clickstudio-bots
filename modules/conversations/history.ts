@@ -1,15 +1,16 @@
 import type { Database } from "@/db/database";
 import { message } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
-import { withContactAdmission } from "@/modules/conversations/contact-deletion";
+import { withConversationAdmission } from "@/modules/conversations/contact-deletion";
 
 // One Contact's messages from the WhatsApp Business app's history. Meta
 // shares it after onboarding in phased chunks that may arrive in any order,
 // each holding several Contacts' messages.
 export type ImportedHistory = {
-  // The Contact's wa_id.
-  phone: string;
+  // The Contact's wa_id, null while they hide their number.
+  phone: string | null;
   bsuid?: string | null;
+  username?: string | null;
   receivedAt?: Date;
   messages: {
     wamid: string;
@@ -30,18 +31,18 @@ export const recordImportedHistory = (
   route: ChannelRoute,
   history: ImportedHistory,
 ) =>
-  withContactAdmission(
+  withConversationAdmission(
     db,
     route,
     {
       phone: history.phone,
       bsuid: history.bsuid,
+      username: history.username,
       receivedAt: history.receivedAt,
       events: history.messages,
       occurredAt: (event) => event.sentAt,
     },
-    async ({ tx, events: messages, fileConversation }) => {
-      const conversationId = await fileConversation();
+    async ({ tx, events: messages, conversationId }) => {
       await tx
         .insert(message)
         .values(

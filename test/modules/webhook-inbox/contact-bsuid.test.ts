@@ -29,7 +29,6 @@ import {
   referencingChange,
   signMetaDelivery,
   statusChange,
-  systemMessageChange,
   textMessageChange,
 } from "@/test/support/meta-webhook";
 
@@ -231,20 +230,6 @@ test("one BSUID under two Tenants is two Contacts", async () => {
   expect(stored).toEqual([{ bsuid: anaBsuid }, { bsuid: anaBsuid }]);
 });
 
-test("a notice of a changed number still changes nothing", async () => {
-  await text(ana, anaBsuid);
-  await deliver(
-    systemMessageChange({
-      phoneNumberId,
-      wamid: wamid(),
-      previousBsuid: anaBsuid,
-      bsuid: "BR.new",
-      timestamp: at(1),
-    }),
-  );
-  expect(await bsuidOf(ana)).toBe(anaBsuid);
-});
-
 test("deletion bars an earlier event that names the Contact by BSUID under another phone", async () => {
   await text(ana, anaBsuid, -10);
   await remove(ana);
@@ -267,7 +252,6 @@ test("the barrier keeps no raw BSUID", async () => {
 
 test("deletion erases stored events that name the Contact only by BSUID", async () => {
   await text(ana, anaBsuid, -10);
-  // None carries a phone, so the platform cannot file them yet.
   await deliver(
     textMessageChange({
       phoneNumberId,
@@ -276,14 +260,6 @@ test("deletion erases stored events that name the Contact only by BSUID", async 
       bsuid: anaBsuid,
       body: "segredo",
       timestamp: at(-5),
-    }),
-    systemMessageChange({
-      phoneNumberId,
-      wamid: wamid(),
-      from: null,
-      previousBsuid: anaBsuid,
-      bsuid: "BR.new",
-      timestamp: at(-4),
     }),
     textMessageChange({
       phoneNumberId,
@@ -298,8 +274,8 @@ test("deletion erases stored events that name the Contact only by BSUID", async 
   const payloads = (await db.select().from(inboxEvent)).map(({ payload }) =>
     JSON.stringify(payload),
   );
-  expect(payloads).toHaveLength(4);
-  expect(payloads.filter((payload) => payload === '{"erased":true}')).toHaveLength(3);
+  expect(payloads).toHaveLength(3);
+  expect(payloads.filter((payload) => payload === '{"erased":true}')).toHaveLength(2);
   expect(payloads.some((payload) => payload.includes("segredo"))).toBe(false);
   expect(payloads.some((payload) => payload.includes("de outra pessoa"))).toBe(true);
 });

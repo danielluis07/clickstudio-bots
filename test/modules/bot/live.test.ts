@@ -1962,3 +1962,26 @@ test("a Bot capture never replaces a name a Member gave, but fills the other det
     city: "Santos",
   });
 });
+
+test("the Bot answers a Contact who hides their number, by BSUID", async () => {
+  const { receive, repository, model, sender, worker, phoneNumberId, clock, activation, scope } =
+    await setup();
+  await activation.activate(scope);
+  await receive(
+    textMessageChange({
+      phoneNumberId,
+      wamid: "wamid.hidden",
+      from: null,
+      bsuid: "BR.1001",
+      body: "Quanto custa?",
+      timestamp: String(Math.floor(clock.now().getTime() / 1000)),
+    }),
+  );
+  const { conversations } = await repository.listConversations();
+  const hidden = conversations.find((found) => found.contact.phone === null)!;
+  model.script({ text: "R$ 80." });
+  expect(await worker.run(hidden.id)).toBe("sent");
+  expect(sender.sent).toHaveLength(1);
+  expect(sender.sent[0]).toMatchObject({ recipient: "BR.1001", text: "R$ 80." });
+  expect(sender.sent[0]).not.toHaveProperty("to");
+});

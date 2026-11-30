@@ -7,8 +7,9 @@ import { withContactAdmission } from "@/modules/conversations/contact-deletion";
 // An edit or revoke of an earlier message. A Contact changes their inbound
 // messages; a Member in the WhatsApp Business app changes outbound ones.
 export type MessageChange = {
-  phone: string;
+  phone: string | null;
   bsuid?: string | null;
+  username?: string | null;
   wamid: string;
   originalWamid: string;
   direction: "inbound" | "outbound";
@@ -26,6 +27,7 @@ export const recordMessageChange = (db: Database, route: ChannelRoute, change: M
     {
       phone: change.phone,
       bsuid: change.bsuid,
+      username: change.username,
       receivedAt: change.receivedAt,
       events: [change],
       occurredAt: (event) => event.changedAt,

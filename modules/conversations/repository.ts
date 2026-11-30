@@ -10,27 +10,43 @@ import {
   message,
   user,
 } from "@/db/schema";
+import { contactReachable } from "@/modules/conversations/bot-eligibility";
 import { botReplyingUntil } from "@/modules/conversations/bot-replying";
 import { recordSentWamid } from "@/modules/conversations/echoes";
 import { handOff } from "@/modules/conversations/handoff";
 import { currentText, editedAt, revokedAt } from "@/modules/conversations/message-text";
 import type { TenantScope } from "@/modules/tenancy";
+import type { ContactRecipient } from "@/modules/conversations/whatsapp-sender";
 import type { ChannelRoute } from "@/modules/channels";
 import type { ContactDetails } from "@/modules/conversations/contact-details";
 
+// Where a message to the Contact goes: the phone while it has one. Null when
+// nothing can be sent to it (ADR 0013).
+export const recipientOf = ({
+  phone,
+  bsuid,
+}: {
+  phone: string | null;
+  bsuid: string | null;
+}): ContactRecipient | null => (phone ? { to: phone } : bsuid ? { recipient: bsuid } : null);
+
 // Matches the Contact name a Member gave, the name saved in the WhatsApp
-// Business app, the WhatsApp profile name, or the phone digits, so
-// "(21) 98888-7777" finds 5521988887777.
+// Business app, the WhatsApp profile name, the username, with or without "@",
+// or the phone digits, so "(21) 98888-7777" finds 5521988887777. Never the
+// BSUID, which Members do not see.
 const matchesSearch = (search: string) => {
   const term = search.trim();
   if (!term) return undefined;
-  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  const contains = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+  const pattern = contains(term);
+  const username = term.replace(/^@/, "");
   const digits = term.replace(/\D/g, "");
   const phoneShaped = digits && /^[\d\s()+.-]+$/.test(term);
   return or(
     ilike(contact.name, pattern),
     ilike(contact.appName, pattern),
     ilike(contact.profileName, pattern),
+    username ? ilike(contact.username, contains(username)) : undefined,
     phoneShaped ? like(contact.phone, `%${digits}%`) : undefined,
   );
 };
@@ -45,6 +61,7 @@ export const handoffHistoryLimit = 100;
 const contactFields = {
   id: contact.id,
   phone: contact.phone,
+  username: contact.username,
   profileName: contact.profileName,
   appName: contact.appName,
   name: contact.name,
@@ -112,6 +129,8 @@ export const createConversationRepository = (db: Database, scope: TenantScope | 
         handoffReason: conversation.handoffReason,
         waiting: conversation.waiting,
         contact: contactPanelFields,
+        // False once nothing can be sent to the Contact: read-only.
+        reachable: contactReachable,
         serviceWindowClosesAt: serviceWindowClosesAt(),
         botReplyingUntil: botReplyingUntil(scope),
       })
@@ -123,6 +142,16 @@ export const createConversationRepository = (db: Database, scope: TenantScope | 
 
   return {
     getConversation,
+
+    // Apart from what Members see: it may be the BSUID.
+    async findRecipient(conversationId: string) {
+      const [found] = await db
+        .select({ phone: contact.phone, bsuid: contact.bsuid })
+        .from(conversation)
+        .innerJoin(contact, eq(contact.id, conversation.contactId))
+        .where(and(eq(conversation.id, conversationId), eq(conversation.tenantId, scope.tenantId)));
+      return found ? recipientOf(found) : null;
+    },
 
     // With `waiting`, only those on the waiting list for the team.
     async listConversations({

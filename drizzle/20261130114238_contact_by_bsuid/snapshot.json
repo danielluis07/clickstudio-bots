@@ -1,0 +1,353 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "737adcef-b05f-443c-b473-27bf7128a420",
+  "prevIds": [
+    "9b207187-2cd6-4f02-ab1d-987664efc395"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "contact_former_address"
+      ],
+      "writes": [
+        "s|tbl|public.contact_former_address",
+        "n|tbl|public.contact_former_address",
+        "e|tbl|public.contact_former_address",
+        "n|rel|public.contact_former_address",
+        "n|type|public.contact_former_address"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "contact",
+        "username"
+      ],
+      "writes": [
+        "s|col|public.contact.username",
+        "n|col|public.contact.username",
+        "e|col|public.contact.username"
+      ],
+      "reads": [
+        "n|tbl|public.contact",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "contact",
+        "phone"
+      ],
+      "writes": [
+        "s|colprop|public.contact.phone.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.contact",
+        "n|sch|public",
+        "n|col|public.contact.phone"
+      ],
+      "sqlHash": "113533cf4d1c1f13"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "contact_former_address",
+        "contact_former_address_contact_id_address_unique"
+      ],
+      "writes": [
+        "s|idx|public.contact_former_address_contact_id_address_unique",
+        "n|idx|public.contact_former_address_contact_id_address_unique",
+        "e|idx|public.contact_former_address_contact_id_address_unique",
+        "n|rel|public.contact_former_address_contact_id_address_unique"
+      ],
+      "reads": [
+        "n|tbl|public.contact_former_address",
+        "n|sch|public",
+        "n|col|public.contact_former_address.contact_id",
+        "n|col|public.contact_former_address.address"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "contact_former_address",
+        "contact_former_address_tenant_id_address_idx"
+      ],
+      "writes": [
+        "s|idx|public.contact_former_address_tenant_id_address_idx",
+        "n|idx|public.contact_former_address_tenant_id_address_idx",
+        "e|idx|public.contact_former_address_tenant_id_address_idx",
+        "n|rel|public.contact_former_address_tenant_id_address_idx"
+      ],
+      "reads": [
+        "n|tbl|public.contact_former_address",
+        "n|sch|public",
+        "n|col|public.contact_former_address.tenant_id",
+        "n|col|public.contact_former_address.address"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "contact_former_address"
+      ],
+      "writes": [
+        "s|fk|public.contact_former_address.contact_former_address_tenant_id_organization_id_fkey",
+        "n|fk|public.contact_former_address.contact_former_address_tenant_id_organization_id_fkey",
+        "e|fk|public.contact_former_address.contact_former_address_tenant_id_organization_id_fkey",
+        "n|con|public.contact_former_address.contact_former_address_tenant_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.contact_former_address",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.contact_former_address.tenant_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "contact_former_address"
+      ],
+      "writes": [
+        "s|fk|public.contact_former_address.contact_former_address_contact_id_contact_id_fkey",
+        "n|fk|public.contact_former_address.contact_former_address_contact_id_contact_id_fkey",
+        "e|fk|public.contact_former_address.contact_former_address_contact_id_contact_id_fkey",
+        "n|con|public.contact_former_address.contact_former_address_contact_id_contact_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.contact_former_address",
+        "n|sch|public",
+        "n|tbl|public.contact",
+        "n|sch|public",
+        "n|col|public.contact_former_address.contact_id",
+        "n|col|public.contact.id",
+        "e|uniqueness|public.contact.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "contact_former_address",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact",
+        "name": "username",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "tenant_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "contact_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "address",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "contact_former_address_contact_id_address_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "contact_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "address",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "contact_former_address_tenant_id_address_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "tenant_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "address",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "contact_former_address_tenant_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "tenant_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "contact_former_address",
+        "name": "contact_former_address_contact_id_contact_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "contact_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "contact",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"contact\",\"phone\"]",
+      "set": {
+        "notNull": false
+      }
+    }
+  ]
+}

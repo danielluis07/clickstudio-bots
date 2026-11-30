@@ -15,6 +15,7 @@ import {
   recordMessageChange,
   recordMessageEcho,
   recordMessageStatus,
+  recordNumberChange,
 } from "@/modules/conversations";
 import {
   carriesMessage,
@@ -26,6 +27,7 @@ import {
   readMessageChange,
   readMessageEcho,
   readMessageStatus,
+  readNumberChange,
   readStatusRecipient,
   readWabaId,
 } from "@/modules/webhook-inbox/event-readers";
@@ -148,6 +150,11 @@ export const createWebhookInbox = ({
     const appContact = readAppContact(payload);
     if (appContact)
       return { contactId: await recordAppContact(db, route, { ...appContact, receivedAt }) };
+    const numberChange = readNumberChange(payload);
+    if (numberChange) {
+      const contactId = await recordNumberChange(db, route, { ...numberChange, receivedAt });
+      return contactId ? { contactId } : "known_event";
+    }
     // Whether the Channel can still send (#145). Never a reason for a Bot
     // turn or an inbox ping; the Painel reads the Channel's health.
     const accountUpdate = readAccountUpdate(payload);

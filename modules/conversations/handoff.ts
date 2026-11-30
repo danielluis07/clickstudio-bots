@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, lte, or, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
 import { botReturnEvent, conversation, handoffEvent, message } from "@/db/schema";
 import { raiseHandoffAlerts } from "@/modules/conversations/alerts";
+import { contactReachable } from "@/modules/conversations/bot-eligibility";
 import { serviceWindowHours } from "@/modules/conversations/repository";
 import { recordMemberActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
@@ -327,8 +328,14 @@ export const createHandoffControls = ({
       .length > 0;
 
   return {
-    // "Assumir": silences the Bot without sending anything.
+    // "Assumir": silences the Bot without sending anything. Refused where nothing
+    // can be sent, which would put it back on the waiting list for nothing.
     async takeOver(scope: TenantScope, conversationId: string) {
+      const [target] = await db
+        .select({ reachable: contactReachable })
+        .from(conversation)
+        .where(owns(scope, conversationId));
+      if (target && !target.reachable) return { ok: false as const, error: "unreachable" as const };
       const changed = await db.transaction(async (tx) => {
         if (!(await handOff(tx, scope, conversationId, "claimed"))) return false;
         await recordMemberActivity(tx, scope, {

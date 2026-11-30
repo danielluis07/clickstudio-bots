@@ -2,15 +2,17 @@ import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { conversation, message } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
-import { withContactAdmission } from "@/modules/conversations/contact-deletion";
+import { withConversationAdmission } from "@/modules/conversations/contact-deletion";
 import { raiseMessageAlerts } from "@/modules/conversations/alerts";
 import { handOff, resumeOnContactMessage } from "@/modules/conversations/handoff";
 import type { AlertPing } from "@/platform/notifier";
 
 export type InboundTextMessage = {
   wamid: string;
-  from: string;
+  // Null while the Contact hides their number.
+  from: string | null;
   bsuid?: string | null;
+  username?: string | null;
   profileName: string | null;
   text: string;
   sentAt: Date;
@@ -37,18 +39,19 @@ export const recordInboundMessage = async (
   alerts?: AlertPing[],
 ) => {
   const raised: AlertPing[] = [];
-  const conversationId = await withContactAdmission(
+  const conversationId = await withConversationAdmission(
     db,
     route,
     {
       phone: inbound.from,
       bsuid: inbound.bsuid,
+      username: inbound.username,
+      profileName: inbound.profileName,
       receivedAt: inbound.receivedAt,
       events: [inbound],
       occurredAt: (event) => event.sentAt,
     },
-    async ({ tx, fileConversation }) => {
-      const conversationId = await fileConversation(inbound.profileName);
+    async ({ tx, conversationId }) => {
       const inserted = await tx
         .insert(message)
         .values({

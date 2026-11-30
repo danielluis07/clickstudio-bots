@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  contactDisplayName,
+  contactHandle,
   contactInitials,
+  contactPhoneLabel,
   conversationStatusLine,
   isWaitingFilter,
   messagePreviewText,
@@ -10,6 +13,7 @@ const contact = (names: { name?: string; appName?: string; profileName?: string 
   name: names.name ?? null,
   appName: names.appName ?? null,
   profileName: names.profileName ?? null,
+  username: null,
   phone: "5521988887777",
 });
 
@@ -19,6 +23,20 @@ describe("inbox display", () => {
     expect(contactInitials(contact({ name: "Bruno de Lima Costa" }))).toBe("BC");
     expect(contactInitials(contact({ profileName: "Carla" }))).toBe("C");
     expect(contactInitials(contact({ appName: "  Élio  Prado " }))).toBe("ÉP");
+  });
+
+  test("a Contact who hides their number shows their username, or that it is hidden", () => {
+    const hidden = { ...contact({}), phone: null };
+    expect(contactDisplayName(hidden)).toBe("Número oculto");
+    expect(contactHandle(hidden)).toBe("Número oculto");
+    const known = { ...hidden, username: "maria.silva" };
+    expect(contactDisplayName(known)).toBe("@maria.silva");
+    expect(contactHandle(known)).toBe("@maria.silva");
+    expect(contactPhoneLabel(known)).toBe("Número oculto");
+    expect(contactInitials(known)).toBe("#");
+    expect(contactDisplayName({ ...known, profileName: "Maria" })).toBe("Maria");
+    // The phone tells who they are better than a username they may change.
+    expect(contactHandle({ ...known, phone: "5521988887777" })).toBe("+55 21 98888-7777");
   });
 
   test("a Contact known only by phone or by symbols shows a #", () => {

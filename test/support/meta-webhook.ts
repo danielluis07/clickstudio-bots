@@ -14,6 +14,7 @@ export const textMessageChange = ({
   wamid,
   from = "5511988887777",
   bsuid,
+  username,
   name = "Maria Teste",
   body = "Olá, vocês abrem sábado?",
   timestamp = "1792497600",
@@ -22,6 +23,7 @@ export const textMessageChange = ({
   // Null hides the Contact's phone number, as Meta does for some usernames.
   from?: string | null;
   bsuid?: string;
+  username?: string;
   name?: string;
   body?: string;
   timestamp?: string;
@@ -32,7 +34,7 @@ export const textMessageChange = ({
     metadata: { display_phone_number: "5511999990000", phone_number_id: phoneNumberId },
     contacts: [
       {
-        profile: { name },
+        profile: { name, ...(username && { username }) },
         ...(from !== null && { wa_id: from }),
         ...(bsuid && { user_id: bsuid }),
       },
@@ -142,7 +144,7 @@ export const referencingChange = ({
   type: "edit" | "revoke";
   by?: "contact" | "app";
   // The Contact's wa_id: who sent it, or whom the app sent it to.
-  phone?: string;
+  phone?: string | null;
   bsuid?: string;
   body?: string;
   timestamp?: string;
@@ -163,7 +165,13 @@ export const referencingChange = ({
         value: {
           messaging_product: "whatsapp",
           metadata,
-          messages: [{ from: phone, ...(bsuid && { from_user_id: bsuid }), ...event }],
+          messages: [
+            {
+              ...(phone !== null && { from: phone }),
+              ...(bsuid && { from_user_id: bsuid }),
+              ...event,
+            },
+          ],
         },
       }
     : {
@@ -174,7 +182,7 @@ export const referencingChange = ({
           message_echoes: [
             {
               from: "5511999990000",
-              to: phone,
+              ...(phone !== null && { to: phone }),
               ...(bsuid && { to_user_id: bsuid }),
               ...event,
             },
@@ -276,7 +284,7 @@ export const messageEchoChange = ({
   timestamp = "1792497800",
 }: Metadata & {
   wamid: string;
-  to?: string;
+  to?: string | null;
   bsuid?: string;
   type?: string;
   body?: string;
@@ -290,7 +298,7 @@ export const messageEchoChange = ({
     message_echoes: [
       {
         from: "5511999990000",
-        to,
+        ...(to !== null && { to }),
         ...(bsuid && { to_user_id: bsuid }),
         id: wamid,
         timestamp,
@@ -318,7 +326,8 @@ export const accountUpdateDelivery = (wabaId: string, value: Record<string, unkn
 type HistoryMessage = {
   wamid: string;
   // The Contact's wa_id for their messages, the business number otherwise.
-  from: string;
+  // Null while the Contact hides their number.
+  from: string | null;
   timestamp: string;
   body?: string;
   type?: string;
@@ -337,7 +346,7 @@ export const historyChange = ({
   phase?: 0 | 1 | 2;
   chunkOrder?: number;
   progress?: number;
-  threads: { id: string; bsuid?: string; messages: HistoryMessage[] }[];
+  threads: { id: string | null; bsuid?: string; messages: HistoryMessage[] }[];
 }) => ({
   field: "history",
   value: {
@@ -347,8 +356,8 @@ export const historyChange = ({
       {
         metadata: { phase, chunk_order: chunkOrder, progress },
         threads: threads.map(({ id, bsuid, messages }) => ({
-          id,
-          ...(bsuid && { context: { wa_id: id, user_id: bsuid } }),
+          ...(id !== null && { id }),
+          ...(bsuid && { context: { ...(id !== null && { wa_id: id }), user_id: bsuid } }),
           messages: messages.map(
             ({
               wamid,
@@ -359,8 +368,8 @@ export const historyChange = ({
               status = "READ",
               groupId,
             }) => ({
-              from,
-              ...(from === id ? {} : { to: id }),
+              ...(from !== null && { from }),
+              ...(from === id ? bsuid && { from_user_id: bsuid } : id !== null && { to: id }),
               id: wamid,
               timestamp,
               type,
@@ -407,7 +416,7 @@ export const contactSyncChange = ({
   contacts,
 }: Metadata & {
   contacts: {
-    phone: string;
+    phone: string | null;
     bsuid?: string;
     fullName?: string;
     firstName?: string;
@@ -427,10 +436,10 @@ export const contactSyncChange = ({
             ? {
                 full_name: fullName,
                 first_name: firstName ?? fullName?.split(" ")[0],
-                phone_number: phone,
+                ...(phone !== null && { phone_number: phone }),
                 ...(bsuid && { user_id: bsuid }),
               }
-            : { phone_number: phone, ...(bsuid && { user_id: bsuid }) },
+            : { ...(phone !== null && { phone_number: phone }), ...(bsuid && { user_id: bsuid }) },
         action,
         metadata: { timestamp },
       }),

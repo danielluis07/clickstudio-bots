@@ -130,16 +130,17 @@ per Tenant and phone), their Conversation on that Channel, and the message
 | Reason | Meaning |
 | --- | --- |
 | `unknown_channel` | No Channel has the event's phone-number-id, or the WABA id of an `account_update`. |
-| `known_event` | Ignored on purpose: a reaction or removed reaction, a caption edit, a `system` message (a notice from WhatsApp itself, such as a Contact changing their phone number; see below), a group message (or its edit or revoke), a group's history thread, the media of an imported message, or an `account_update` that changes nothing. |
-| `unsupported_event` | The platform does not understand it, for example a message without `from` or an echo without `to`. If it carries a message or an echo, it [alerts](inbox-operations.md#unreadable-events) (#277). |
+| `known_event` | Ignored on purpose: a reaction or removed reaction, a caption edit, a `system` message (a notice from WhatsApp itself, that changes nothing; see below), a group message (or its edit or revoke), a group's history thread, the media of an imported message, or an `account_update` that changes nothing. |
+| `unsupported_event` | The platform does not understand it, for example a message or an echo with neither a phone number nor a BSUID. If it carries a message or an echo, it [alerts](inbox-operations.md#unreadable-events) (#277). |
 | `contact_deleted` | Its Contact was deleted before it was processed. |
 
 A `system` message arrives as if the Contact had written it, but nobody did
 (#278). It is never stored, creates no Contact, never opens the service window,
-raises no Alert, and causes no Handoff or Bot turn. When a Contact changes their
-number, the old and the new one stay separate Contacts.
+raises no Alert, and causes no Handoff or Bot turn. One that says a Contact
+changed their number, with the BSUID they had, gives that Contact the new
+addresses and settles as `processed` ([BSUID](#bsuid)).
 
-A `contacts` entry without a `wa_id` or a name only costs the profile name; its message is
+A `contacts` entry of no use only costs the profile name and the username; its message is
 filed. Processing is idempotent, so QStash retries and duplicate jobs are
 safe. A job that keeps failing goes to QStash's dead-letter queue; inspecting
 and replaying those uses the [internal recovery view](inbox-operations.md).
@@ -158,8 +159,9 @@ task after a day.
 ### BSUID
 
 Meta sends a Contact's BSUID beside their phone number, and only the BSUID once
-they hide the number. The platform stores it on the Contact with that phone
-([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)), from these fields:
+they hide the number. The platform files events by either and stores both on
+the Contact ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)), from
+these fields:
 
 | Event | BSUID |
 | --- | --- |
@@ -168,18 +170,27 @@ they hide the number. The platform stores it on the Contact with that phone
 | Delivery status | `statuses[].recipient_user_id` |
 | Imported history | `history[].threads[].context.user_id` |
 | App contact | `state_sync[].contact.user_id` |
+| Changed number | `messages[].system.previous_user_id` and `user_id` |
 
 Only a message, an echo or imported history creates a Contact. The latest event
 decides, and a BSUID held by another Contact of the Tenant moves to the one with
 the phone. One that is not a country code, a period and letters or digits costs only the
-BSUID. Filing and answering still need a phone number, so an event with none is
-`unsupported_event`, as above.
+BSUID, unless it is all the event has: then it is `unsupported_event`, as above.
+Replies go to the phone number while there is one, and otherwise to the BSUID,
+in the Graph API's `recipient` field.
+
+The WhatsApp username comes in `profile.username`, or `username` in history and
+app contacts. A message without it means the Contact has none.
 
 CI applies the migration in production before the new code serves ([ADR 0009](adr/0009-production-migrations-gate-the-vercel-promotion.md)). The migration
 rewrites `inbox_event` to add the generated `contact_bsuid`, and gives each
 existing Contact the BSUID of its latest raw event, which keeps it for 30 days.
 A Contact who writes between the migration and the promotion gets theirs from
 their next event.
+
+The second migration (`contact_by_bsuid`) lets `contact.phone` be null and adds
+the username and the empty `contact_former_address`. Addresses given up before
+it are not known.
 
 The App Dashboard's webhook test can send messages and statuses with a hidden
 number, a BSUID or both.

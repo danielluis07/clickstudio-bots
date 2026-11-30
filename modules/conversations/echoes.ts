@@ -3,7 +3,7 @@ import type { Database, Transaction } from "@/db/database";
 import { message } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
 import type { TenantScope } from "@/modules/tenancy";
-import { withContactAdmission } from "@/modules/conversations/contact-deletion";
+import { withConversationAdmission } from "@/modules/conversations/contact-deletion";
 import { lockConversation } from "@/modules/conversations/conversation-lock";
 import { handOff } from "@/modules/conversations/handoff";
 import type { InboundMessage } from "@/modules/conversations/inbound";
@@ -17,9 +17,10 @@ import type { AlertPing } from "@/platform/notifier";
 // and optional caption, as inbound media does.
 export type MessageEcho = Pick<InboundMessage, "type" | "text"> & {
   wamid: string;
-  // The Contact's wa_id.
-  to: string;
+  // The Contact's wa_id, null while they hide their number.
+  to: string | null;
   bsuid?: string | null;
+  username?: string | null;
   sentAt: Date;
   receivedAt?: Date;
 };
@@ -140,18 +141,18 @@ export const recordMessageEcho = (db: Database, route: ChannelRoute, echo: Messa
     const stored = await findStored();
     if (stored) return classify(stored);
 
-    return withContactAdmission(
+    return withConversationAdmission(
       tx,
       route,
       {
         phone: echo.to,
         bsuid: echo.bsuid,
+        username: echo.username,
         receivedAt: echo.receivedAt,
         events: [echo],
         occurredAt: (event) => event.sentAt,
       },
-      async ({ tx, fileConversation }) => {
-        const conversationId = await fileConversation();
+      async ({ tx, conversationId }) => {
         await lockConversation(tx, route.tenantId, conversationId);
         // While the Bot's reply awaits its wamid, this may be that reply's echo.
         const [botSending] = await tx

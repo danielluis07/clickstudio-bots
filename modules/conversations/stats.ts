@@ -46,7 +46,8 @@ export type RecentHandoff = {
     name: string | null;
     appName: string | null;
     profileName: string | null;
-    phone: string;
+    phone: string | null;
+    username: string | null;
   };
   reason: ConversationHandoffReason;
   at: Date;
@@ -180,6 +181,7 @@ const readLatestHandoffs = async (
       appName: contact.appName,
       profileName: contact.profileName,
       phone: contact.phone,
+      username: contact.username,
     })
     .from(handoffEvent)
     .innerJoin(conversation, eq(conversation.id, handoffEvent.conversationId))

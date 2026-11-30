@@ -17,9 +17,10 @@ import {
 } from "@/modules/conversations/handoff";
 import {
   createConversationRepository,
+  recipientOf,
   serviceWindowOpen,
 } from "@/modules/conversations/repository";
-import type { WhatsAppSender } from "@/modules/conversations/whatsapp-sender";
+import type { ContactRecipient, SendingChannel } from "@/modules/conversations/whatsapp-sender";
 import type { Clock } from "@/platform/clock";
 import { notifyAlerts, notifyInbox, type AlertPing, type Notifier } from "@/platform/notifier";
 
@@ -76,8 +77,8 @@ const createConversationBotRepository = (
             phoneNumberId: channel.phoneNumberId,
             wabaId: channel.wabaId,
             credential: channel.credential,
-            to: contact.phone,
           },
+          address: { phone: contact.phone, bsuid: contact.bsuid },
           pendingReason: conversation.pendingHandoffReason,
           pendingAt: conversation.pendingHandoffAt,
         })
@@ -91,11 +92,12 @@ const createConversationBotRepository = (
           and(eq(contact.id, conversation.contactId), eq(contact.tenantId, conversation.tenantId)),
         )
         .where(ownsConversation(conversationId));
+      const to = found && recipientOf(found.address);
       return {
         pending,
         history: history?.messages ?? [],
         current: current?.messages ?? [],
-        recipient: found?.recipient ?? null,
+        recipient: to ? { ...found.recipient, ...to } : null,
         pendingHandoff:
           found?.pendingReason && found.pendingAt
             ? { reason: found.pendingReason, askedAt: found.pendingAt }
@@ -131,7 +133,7 @@ export type LiveBotTurn = {
   readonly conversationId: string;
   readonly snapshot: BotTurnSnapshot;
   // Where the Bot reply goes, for the WhatsApp sender.
-  readonly recipient: Omit<Parameters<WhatsAppSender["sendText"]>[0], "text">;
+  readonly recipient: SendingChannel & ContactRecipient;
   // Marks the snapshot answered without a Bot reply.
   consume(): Promise<void>;
   // Leaves the snapshot unanswered on purpose, as outside the Schedule: the

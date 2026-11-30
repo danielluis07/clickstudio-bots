@@ -48,15 +48,16 @@ export const updateContactDetails = async ({
 // A Contact as saved in the WhatsApp Business app's contacts: a name when
 // added or edited there, null once removed.
 export type AppContact = {
-  phone: string;
+  phone: string | null;
   bsuid?: string | null;
+  username?: string | null;
   name: string | null;
   changedAt: Date;
   receivedAt?: Date;
 };
 
-// Keeps the app's name, or its removal, on the Contact with this phone under
-// the route's Tenant. Only people who have written to the business are
+// Keeps the app's name, or its removal, on the Contact with this phone or BSUID
+// under the route's Tenant. Only people who have written to the business are
 // Contacts, so the rest of the app's contacts are not stored. The name a
 // Member gave in the dashboard is never touched. Returns the Contact's id
 // when it changed.
@@ -67,18 +68,20 @@ export const recordAppContact = (db: Database, route: ChannelRoute, change: AppC
     {
       phone: change.phone,
       bsuid: change.bsuid,
+      username: change.username,
       receivedAt: change.receivedAt,
       events: [change],
       occurredAt: (event) => event.changedAt,
     },
-    async ({ tx }) => {
+    async ({ tx, contactId }) => {
+      if (!contactId) return null;
       const [changed] = await tx
         .update(contact)
         .set({ appName: change.name, appNameChangedAt: change.changedAt })
         .where(
           and(
             eq(contact.tenantId, route.tenantId),
-            eq(contact.phone, change.phone),
+            eq(contact.id, contactId),
             // Only a change newer than the one applied counts, so events applied in
             // any order end at the latest.
             or(isNull(contact.appNameChangedAt), lt(contact.appNameChangedAt, change.changedAt)),

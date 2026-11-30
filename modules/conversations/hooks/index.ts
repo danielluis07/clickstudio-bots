@@ -20,7 +20,9 @@ export {
 } from "@/modules/conversations/hooks/use-alerts";
 export {
   contactDisplayName,
+  contactHandle,
   contactInitials,
+  contactPhoneLabel,
   type ContactNames,
   formatContactPhone,
 } from "@/modules/conversations/hooks/contact-display";

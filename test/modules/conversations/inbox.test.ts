@@ -116,6 +116,7 @@ describe("Inbox Conversation list", () => {
         contact: {
           id: expect.any(String),
           phone: "5511900000001",
+          username: null,
           profileName: "Ana",
           appName: null,
           name: null,
@@ -133,6 +134,7 @@ describe("Inbox Conversation list", () => {
         contact: {
           id: expect.any(String),
           phone: "5511900000002",
+          username: null,
           profileName: "Bruno",
           appName: null,
           name: null,
@@ -256,6 +258,7 @@ describe("Conversation view", () => {
       contact: {
         id: expect.any(String),
         phone: "5511900000001",
+        username: null,
         profileName: "Ana",
         appName: null,
         name: null,
@@ -263,6 +266,7 @@ describe("Conversation view", () => {
         city: null,
         need: null,
       },
+      reachable: true,
       serviceWindowClosesAt: new Date("2026-10-21T09:05:00Z"),
     });
     expect(await inbox.listMessages(id)).toEqual({
@@ -489,6 +493,7 @@ describe("Contact panel", () => {
       contact: {
         id: contactId,
         phone: "5511900000001",
+        username: null,
         profileName: "Ana",
         appName: null,
         name: "Ana Souza (Loja Centro)",
@@ -502,6 +507,7 @@ describe("Contact panel", () => {
     expect((await inboxOf(tenantA).getConversation(conversationId))?.contact).toEqual({
       id: contactId,
       phone: "5511900000001",
+      username: null,
       profileName: "Ana WhatsApp",
       appName: null,
       name: "Ana Souza (Loja Centro)",

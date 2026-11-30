@@ -55,6 +55,7 @@ export function ConversationView({
           <BotReplyingIndicator until={conversation.botReplyingUntil} />
           <ReplyComposer
             conversationId={conversationId}
+            reachable={conversation.reachable}
             serviceWindowClosesAt={conversation.serviceWindowClosesAt}
           />
         </div>
