@@ -17,7 +17,7 @@ import { organization, subscription, subscriptionCharge } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
-import { annotateError, type Diagnostics } from "@/platform/diagnostics";
+import { annotateError, logError, type Diagnostics } from "@/platform/diagnostics";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
 import type {
@@ -103,6 +103,14 @@ export const createSubscriptions = ({
   // applied, card checks and repeated notifications included. Must not throw.
   onRefusedCharge: (tenantId: string) => Promise<void>;
 }) => {
+  // An expected failure: it says why to whoever helps the owner, and alerts
+  // nobody.
+  const logRefusal = (
+    { tenantId }: TenantScope,
+    operation: "createSubscription" | "changeCard",
+    cause: unknown,
+  ) => logError("billing_card_refused", cause, { tenantId, operation }, diagnostics?.log);
+
   // Only owners subscribe (ADR 0012). With billing off, only the platform
   // administrator does, to try it before launch.
   const canManage = async (scope: TenantScope) =>
@@ -527,6 +535,7 @@ export const createSubscriptions = ({
       });
       const cardRejected = { ok: false as const, error: "card_rejected" as const };
       if (!created.ok) {
+        logRefusal(scope, "createSubscription", created.cause);
         await attempts.close(attempt, "nothing");
         return cardRejected;
       }
@@ -569,7 +578,10 @@ export const createSubscriptions = ({
         cardToken: card.cardToken,
         resume: stored.status === pausedStatus,
       });
-      if (!changed.ok) return { ok: false as const, error: "card_rejected" as const };
+      if (!changed.ok) {
+        logRefusal(scope, "changeCard", changed.cause);
+        return { ok: false as const, error: "card_rejected" as const };
+      }
       await db
         .update(subscription)
         .set({

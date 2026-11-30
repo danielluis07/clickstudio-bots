@@ -1,14 +1,17 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { isMercadoPagoCode } from "@/platform/diagnostics";
 
 const apiUrl = "https://api.mercadopago.com";
 
-// A failed Mercado Pago call. It keeps only the HTTP status: never the vendor
-// body, URL, header or token.
+// A failed Mercado Pago call. It keeps only the HTTP status and, for a
+// refusal, Mercado Pago's validated error code: never the vendor body, URL,
+// header or token.
 export class MercadoPagoRequestError extends Error {
   override name = "MercadoPagoRequestError";
   constructor(
     readonly httpStatus?: number,
+    readonly code?: string,
     options?: ErrorOptions,
   ) {
     super("Mercado Pago request failed", options);
@@ -113,14 +116,38 @@ const toSubscription = (body: unknown) => {
 const httpStatusOf = (error: unknown) =>
   error instanceof MercadoPagoRequestError ? error.httpStatus : undefined;
 
-// A timeout, a conflict (an idempotency key already used) and a rate limit
-// don't refuse the card, nor say that nothing was created.
-const unsettledStatuses = [408, 409, 429];
+// These don't refuse the card: a revoked or wrong token (401, 403), nothing
+// there (404), a timeout (408), a conflict (409, an idempotency key already
+// used) and a rate limit (429).
+const failedCallStatuses = [401, 403, 404, 408, 409, 429];
 
 // Any other 4xx is Mercado Pago refusing the card or the request.
-const isRefusal = (error: unknown) => {
-  const status = httpStatusOf(error);
-  return Boolean(status && status >= 400 && status < 500 && !unsettledStatuses.includes(status));
+const isRefusalStatus = (status: number) =>
+  status >= 400 && status < 500 && !failedCallStatuses.includes(status);
+
+const isRefusal = (error: unknown) => isRefusalStatus(httpStatusOf(error) ?? 0);
+
+const causeSchema = z.array(z.unknown());
+const codeSchema = z.looseObject({ code: z.unknown() }).partial();
+const errorBodySchema = z
+  .object({ cause: z.unknown(), code: z.unknown(), error: z.unknown() })
+  .partial();
+
+// `cause[].code` is the most specific, then `code` or `error`
+// (`bad_request`). Undefined when there is none, all are malformed or the
+// body isn't JSON.
+const errorCodeOf = async (response: Response) => {
+  try {
+    const { cause, code, error } = errorBodySchema.parse(await response.json());
+    const causes = causeSchema.parse([cause].flat());
+    const causeCodes = causes.map((each) => codeSchema.safeParse(each).data?.code);
+    return [...causeCodes, code, error]
+      .map((each) => (typeof each === "number" ? String(each) : each))
+      .find(isMercadoPagoCode);
+  } catch {
+    // The status alone already says the card was refused.
+    return undefined;
+  }
 };
 
 const searchPageSize = 50;
@@ -153,9 +180,11 @@ export const createMercadoPagoGateway = ({
         signal: AbortSignal.timeout(10_000),
       });
     } catch (error) {
-      throw new MercadoPagoRequestError(undefined, { cause: error });
+      throw new MercadoPagoRequestError(undefined, undefined, { cause: error });
     }
     if (!response.ok) {
+      if (isRefusalStatus(response.status))
+        throw new MercadoPagoRequestError(response.status, await errorCodeOf(response));
       await response.body?.cancel();
       throw new MercadoPagoRequestError(response.status);
     }
@@ -217,7 +246,8 @@ export const createMercadoPagoGateway = ({
         });
         return { ok: true as const, subscription: toSubscription(created) };
       } catch (error) {
-        if (isRefusal(error)) return { ok: false as const, error: "rejected" as const };
+        if (isRefusal(error))
+          return { ok: false as const, error: "rejected" as const, cause: error };
         throw error;
       }
     },
@@ -262,7 +292,8 @@ export const createMercadoPagoGateway = ({
         });
         return { ok: true as const, subscription: toSubscription(changed) };
       } catch (error) {
-        if (isRefusal(error)) return { ok: false as const, error: "rejected" as const };
+        if (isRefusal(error))
+          return { ok: false as const, error: "rejected" as const, cause: error };
         throw error;
       }
     },

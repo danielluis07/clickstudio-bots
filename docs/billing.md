@@ -8,7 +8,8 @@ Issues: [#253](https://github.com/danielluis07/clickstudio-bots/issues/253) (par
 [#259](https://github.com/danielluis07/clickstudio-bots/issues/259) (changing the card),
 [#260](https://github.com/danielluis07/clickstudio-bots/issues/260) (cancelling),
 [#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings),
-[#292](https://github.com/danielluis07/clickstudio-bots/issues/292) (Subscription attempts).
+[#292](https://github.com/danielluis07/clickstudio-bots/issues/292) (Subscription attempts),
+[#293](https://github.com/danielluis07/clickstudio-bots/issues/293) (refused cards and failed calls).
 Decision: [ADR 0012](adr/0012-mercado-pago-subscriptions-with-card-payment-brick.md).
 Terms: `GLOSSARY.md` → Billing.
 
@@ -141,6 +142,20 @@ that Mercado Pago doesn't authorize at once is cancelled and reported to the
 owner as a refused card. If either cancel fails, the owner gets the same
 answer, `billing_subscribe_failed` is reported and the sweep cancels it.
 
+## Refused card or failed call
+
+How an answer to creating a Subscription or changing its card is read:
+
+| Answer | Meaning | Owner is told | Recorded |
+| --- | --- | --- | --- |
+| 401, 403 (revoked or wrong token), 404, 408, 409, 429, 5xx, a timeout, an unreadable answer | The call failed | Mercado Pago is unreachable | `billing_subscribe_failed` or `billing_change_card_failed`, in Sentry |
+| Any other 4xx | The card was refused | The card was refused | `billing_card_refused`, only in the log |
+
+`billing_card_refused` carries the Tenant's id, the operation, the HTTP status
+(`providerStatus`) and Mercado Pago's error code (`mercadoPagoCode`: the first
+well-formed of `cause[].code`, `code` and `error`). A malformed code is dropped.
+It never carries the message, the body, the token or the email.
+
 ## Subscription attempts
 
 A `preapproval` can exist at Mercado Pago without us knowing: the create times
@@ -157,8 +172,8 @@ the card's last 4 digits and its own `reference`.
 
 An attempt is **open** (`outcome` is null) until what came of it is settled:
 `subscribed`, `cancelled` (a `preapproval` that never became the Subscription)
-or `nothing` (refused, or never found). 408, 409, 429, 5xx, a timeout and an
-unreadable answer leave it open. Any other 4xx refuses the card and closes it.
+or `nothing` (refused, or never found). A [refused card](#refused-card-or-failed-call)
+closes it; a failed call leaves it open.
 
 **Adopted or cancelled.** Three paths find what an open attempt created, and
 all settle it the same way (`settle`):
@@ -259,9 +274,9 @@ subscribing. `billing.changeCard` sends `PUT /preapproval/{id}` with the new
 `card_token_id` ("Alterar cartão do meio de pagamento primário" in Mercado
 Pago's subscription management docs). The Subscription keeps its row, its
 `preapproval` id, its amount and its next charge date. A paused Subscription
-is also sent `status: "authorized"`, so the new card resumes it. A 4xx is
-reported as a refused card and the old card stays; an unreachable Mercado
-Pago is reported as `billing_change_card_failed`.
+is also sent `status: "authorized"`, so the new card resumes it. After a
+[refused card or a failed call](#refused-card-or-failed-call) the stored card
+stays.
 
 **During a Grace period** this is how the owner fixes a failed charge. The
 billing page asks for a new card, before and after the Tenant is Suspended.
@@ -613,3 +628,10 @@ Node SDK's source. None of it was tried in the sandbox:
   404 for a payment's or a charge's `preapproval` is ignored, unless the payment
   names one of our Tenants. Anything else is ignored too if the payment names
   another application's reference, and retried if not.
+
+Not settled, for [refused cards](#refused-card-or-failed-call):
+
+- **A bad card answered with 401 or 404**: the docs show card token errors only
+  as 400. Confirm in the sandbox that an invalid, expired or used card token,
+  and a card that fails validation, aren't answered with a 401 or 404: those
+  would be reported and shown as an unreachable Mercado Pago.

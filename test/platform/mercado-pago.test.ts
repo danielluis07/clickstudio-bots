@@ -110,7 +110,7 @@ describe("Mercado Pago gateway", () => {
     const refused = gatewayAnswering(() =>
       Response.json({ message: "Card token invalid", status: 400 }, { status: 400 }),
     );
-    expect(await refused.gateway.createSubscription(subscription)).toEqual({
+    expect(await refused.gateway.createSubscription(subscription)).toMatchObject({
       ok: false,
       error: "rejected",
     });
@@ -279,7 +279,7 @@ describe("Mercado Pago gateway", () => {
     const refused = gatewayAnswering(() => Response.json({ status: 400 }, { status: 400 }));
     expect(
       await refused.gateway.changeCard(preapproval.id, { cardToken: "bad", resume: false }),
-    ).toEqual({ ok: false, error: "rejected" });
+    ).toMatchObject({ ok: false, error: "rejected" });
 
     const down = gatewayAnswering(() => new Response("down", { status: 502 }));
     const failure = await down.gateway
