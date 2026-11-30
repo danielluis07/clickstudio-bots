@@ -37,6 +37,7 @@ test("launching gives every Tenant without a Trial end 30 days from that day, an
   expect(await billing(true).status(first)).toEqual({
     trialEndsAt: new Date("2026-12-31T12:00:00Z"),
     suspended: false,
+    suspensionCause: null,
     trialDaysLeft: null,
   });
 
@@ -54,6 +55,7 @@ test("with billing off, launching is refused and no Tenant has a Trial end", asy
   expect(await billing(true).status(scope)).toEqual({
     trialEndsAt: null,
     suspended: false,
+    suspensionCause: null,
     trialDaysLeft: null,
   });
 });
@@ -164,6 +166,7 @@ test("the platform administrator extends a Suspended Tenant's Trial, which lifts
   expect(await billing(true).status(scope)).toEqual({
     trialEndsAt: newEnd,
     suspended: false,
+    suspensionCause: null,
     trialDaysLeft: null,
   });
   // The sweep leaves it alone until the new end.

@@ -11,6 +11,7 @@ import {
   paysForPlan,
   type SubscriptionsConfig,
 } from "@/modules/billing/subscriptions";
+import { readSuspensionCause } from "@/modules/billing/suspension";
 import { createWarnings, type WarningsConfig } from "@/modules/billing/warnings";
 
 export const trialDays = 30;
@@ -173,7 +174,8 @@ export const createBilling = ({
     // `trialWarningDays` before it, for a Tenant without an active
     // Subscription.
     async status(scope: TenantScope) {
-      if (!enabled) return { trialEndsAt: null, suspended: false, trialDaysLeft: null };
+      if (!enabled)
+        return { trialEndsAt: null, suspended: false, suspensionCause: null, trialDaysLeft: null };
       const [found] = await db
         .select({
           trialEndsAt: organization.trialEndsAt,
@@ -185,9 +187,12 @@ export const createBilling = ({
       const trialEndsAt = found?.trialEndsAt ?? null;
       const msLeft =
         trialEndsAt && !found?.subscribed ? trialEndsAt.getTime() - clock.now().getTime() : 0;
+      const suspended = Boolean(found?.suspendedAt);
       return {
         trialEndsAt,
-        suspended: Boolean(found?.suspendedAt),
+        suspended,
+        // Why, or null while it isn't Suspended.
+        suspensionCause: suspended ? await readSuspensionCause(db, scope.tenantId) : null,
         trialDaysLeft:
           msLeft > 0 && msLeft <= trialWarningDays * dayMs ? Math.ceil(msLeft / dayMs) : null,
       };
