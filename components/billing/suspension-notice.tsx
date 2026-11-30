@@ -34,6 +34,12 @@ const texts: Record<
     owner: "para o Bot voltar a responder assim que o Mercado Pago aprovar a cobrança.",
     members: "Peça ao responsável pelo negócio para assinar de novo e o Bot voltar a responder.",
   },
+  charge_reversed: {
+    title: "uma cobrança da assinatura foi contestada ou estornada",
+    link: "Assine de novo",
+    owner: "para o Bot voltar a responder assim que o Mercado Pago aprovar a cobrança.",
+    members: "Peça ao responsável pelo negócio para assinar de novo e o Bot voltar a responder.",
+  },
 };
 
 // The banner every Member of a Suspended Tenant sees, saying why. Only the

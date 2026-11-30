@@ -65,6 +65,7 @@ export const createAttempts = ({
   applySubscription,
   applyPayment,
   storeCharge,
+  alertDispute,
 }: {
   db: Database;
   clock: Clock;
@@ -78,6 +79,7 @@ export const createAttempts = ({
   applySubscription: (provider: ProviderSubscription) => Promise<void>;
   applyPayment: (row: OurSubscription, payment: ProviderPayment) => Promise<void>;
   storeCharge: (row: OurSubscription, payment: ProviderPayment) => Promise<boolean>;
+  alertDispute: (tenantId: string, payment: ProviderPayment) => Promise<void>;
 }) => {
   const inFlight = ({ attemptedAt }: Attempt) =>
     clock.now().getTime() - attemptedAt.getTime() < inFlightMs;
@@ -240,6 +242,7 @@ export const createAttempts = ({
           graceEndsAt: null,
           lastChargedAt: null,
           paidUntil: null,
+          reversedAt: null,
           cardBrand: provider.cardBrand,
           cardLastFour: attempt.cardLastFour,
         };
@@ -298,6 +301,7 @@ export const createAttempts = ({
     payment: ProviderPayment,
   ) => {
     const stored = await storeCharge({ tenantId, mercadoPagoId: id, amountCents }, payment);
+    if (stored) await alertDispute(tenantId, payment);
     if (stored && payment.status === "approved")
       await report("billing_duplicate_charged", tenantId);
   };

@@ -349,8 +349,8 @@ the alerts matter most then. Each run:
    task is reported as failed. With billing off it Suspends nobody, lifts any
    suspension and calls nothing. See [Billing](billing.md).
    Then (`cancel-canceled-tenant-subscriptions`), with billing on or off,
-   cancels at Mercado Pago up to 100 Subscriptions of canceled Tenants that
-   aren't cancelled yet, so one the cancel command couldn't cancel is
+   cancels at Mercado Pago up to 100 Subscriptions of canceled Tenants, or
+   that a chargeback or a refund ended, that aren't cancelled yet, so one the cancel command couldn't cancel is
    retried. It stops at the first failed call.
    These three share 15 seconds for Mercado Pago, plus at most the 10-second
    timeout of the last call, so the tasks below always run. What doesn't fit

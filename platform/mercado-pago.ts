@@ -67,6 +67,7 @@ const preapprovalSearchSchema = z.object({
 const paymentSchema = z.object({
   id: z.union([z.number(), z.string()]),
   status: z.string().min(1),
+  status_detail: z.string().nullish(),
   transaction_amount: z.coerce.number(),
   date_created: z.string().min(1),
   date_approved: z.string().nullish(),
@@ -80,6 +81,10 @@ const paymentSchema = z.object({
     })
     .nullish(),
   metadata: z.object({ preapproval_id: z.string().nullish() }).nullish(),
+});
+
+const chargebackSchema = z.object({
+  payments: z.array(z.union([z.number(), z.string()])),
 });
 
 const authorizedPaymentSchema = z.object({
@@ -314,6 +319,7 @@ export const createMercadoPagoGateway = ({
       return {
         id: String(payment.id),
         status: payment.status,
+        statusDetail: payment.status_detail || null,
         amountCents: centsOf(payment.transaction_amount),
         createdAt: new Date(payment.date_created),
         approvedAt: dateOf(payment.date_approved),
@@ -324,6 +330,13 @@ export const createMercadoPagoGateway = ({
         externalReference: payment.external_reference || null,
         modifiedAt: new Date(payment.date_last_updated || payment.date_created),
       };
+    },
+
+    async fetchChargebackPaymentIds(id: string) {
+      const { payments } = chargebackSchema.parse(
+        await call("GET", `/v1/chargebacks/${resourceId(id)}`),
+      );
+      return payments.map(String);
     },
 
     async fetchAuthorizedPayment(id: string) {

@@ -21,6 +21,7 @@ const billingChargeStatusLabels: Record<string, string> = {
   cancelled: "Cancelado",
   refunded: "Estornado",
   charged_back: "Contestado",
+  charged_back_reimbursed: "Contestação encerrada",
 };
 
 export const billingChargeStatusLabel = (status: string) =>

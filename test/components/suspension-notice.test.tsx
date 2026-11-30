@@ -9,6 +9,7 @@ const banners = [
   ["charge_unpaid", "está com uma cobrança pendente", "Troque o cartão", "trocar o cartão"],
   ["awaiting_charge", "ainda não foi aprovada", "Aguarde a aprovação da cobrança", "fale com o"],
   ["subscription_cancelled", "a assinatura foi cancelada", "Assine de novo", "assinar de novo"],
+  ["charge_reversed", "foi contestada ou estornada", "Assine de novo", "assinar de novo"],
 ] as const;
 
 for (const [cause, why, link, ask] of banners) {
@@ -63,6 +64,7 @@ const guidance = [
   ["charge_unpaid", "Troque o cartão abaixo"],
   ["awaiting_charge", "Assinatura feita."],
   ["subscription_cancelled", "Ao assinar de novo, o cartão é cobrado na hora"],
+  ["charge_reversed", "está sendo cancelada no Mercado Pago"],
 ] as const;
 
 for (const [suspensionCause, text] of guidance)

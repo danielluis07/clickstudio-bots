@@ -9,7 +9,7 @@ export function SuspensionGuidance({
   checkout: BillingCheckout;
   cause: SuspensionCause;
 }) {
-  const { available, canChangeCard, subscription } = checkout;
+  const { available, canChangeCard, canSubscribe, subscription } = checkout;
   const text = {
     trial_ended:
       "O período de teste terminou e o Bot parou de responder. Ao assinar, o cartão é cobrado na hora e o Bot volta assim que o Mercado Pago aprovar a cobrança.",
@@ -22,6 +22,9 @@ export function SuspensionGuidance({
       : "O Mercado Pago ainda não confirmou esta assinatura. Esta página mostra a situação assim que ele avisar.",
     subscription_cancelled:
       "A assinatura foi cancelada e o Bot parou de responder. Ao assinar de novo, o cartão é cobrado na hora e o Bot volta assim que o Mercado Pago aprovar a cobrança.",
+    charge_reversed: canSubscribe
+      ? "Uma cobrança da assinatura foi contestada ou estornada. A assinatura foi encerrada e o Bot parou de responder. Ao assinar de novo, o cartão é cobrado na hora e o Bot volta assim que o Mercado Pago aprovar a cobrança."
+      : "Uma cobrança da assinatura foi contestada ou estornada e o Bot parou de responder. A assinatura está sendo cancelada no Mercado Pago. Depois disso, você poderá assinar de novo nesta página.",
   }[cause];
 
   return <p className="text-sm text-muted-foreground">{text}</p>;

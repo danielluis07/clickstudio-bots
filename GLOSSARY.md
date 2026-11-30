@@ -131,15 +131,19 @@ One try by an owner to subscribe, recorded before Mercado Pago is asked, so that
 _Avoid_: Order, checkout, request
 
 **Charge**:
-One attempt by Mercado Pago to take a Subscription's monthly price from the card, approved or refused, and later perhaps refunded. A refused Charge that is retried is a new Charge. The owner sees every Charge in the payment history.
+One attempt by Mercado Pago to take a Subscription's monthly price from the card, approved or refused, and later perhaps refunded or charged back. A refused Charge that is retried is a new Charge. The owner sees every Charge in the payment history.
 _Avoid_: Payment, invoice, transaction
+
+**Chargeback**:
+A Charge the cardholder disputes with their bank and whose money is taken back. It ends the Subscription and Suspends the Tenant, and winning the dispute later restores neither. A dispute still in mediation isn't one yet.
+_Avoid_: Contestation, reversal, refund
 
 **Grace period**:
 The 7 days after a failed monthly charge during which the Tenant keeps its Bot while the charge is retried.
 _Avoid_: Overdue period, tolerance
 
 **Suspended**:
-A Tenant whose Trial or Grace period has ended without an active Subscription: its Bot stops replying, but its Members, data and dashboard remain, and paying restores it at once. Distinct from a Bot the owner paused and from a Tenant that was canceled.
+A Tenant whose Trial or Grace period has ended without an active Subscription, or whose Subscription a Chargeback or a refund ended: its Bot stops replying, but its Members, data and dashboard remain, and paying restores it at once. Distinct from a Bot the owner paused and from a Tenant that was canceled.
 _Avoid_: Blocked, paused, inactive, delinquent
 
 ## Dashboard
