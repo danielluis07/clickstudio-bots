@@ -79,12 +79,15 @@ export const diagnosticKinds = [
   "billing_subscribe_failed",
   "billing_change_card_failed",
   "billing_cancel_failed",
+  "billing_preapproval_adopted",
+  "billing_preapproval_cancelled",
+  "billing_duplicate_charged",
 ] as const;
 
 export type DiagnosticKind = (typeof diagnosticKinds)[number];
 
-// Kinds that report a condition the sweep, the daily cron or an inbox job
-// observed, not a thrown error. Sentry groups each into one issue (per Tenant
+// Kinds that report a condition the sweep, the daily cron, an inbox job or
+// billing observed, not a thrown error. Sentry groups each into one issue (per Tenant
 // where it names one), however many runs or events see it.
 export const conditionKinds = [
   "bot_handoff_spike",
@@ -92,6 +95,9 @@ export const conditionKinds = [
   "sweep_stale",
   "channel_unhealthy",
   "inbox_event_unreadable",
+  "billing_preapproval_adopted",
+  "billing_preapproval_cancelled",
+  "billing_duplicate_charged",
 ] as const satisfies readonly DiagnosticKind[];
 
 export type Diagnostic = {

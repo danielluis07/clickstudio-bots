@@ -7,7 +7,8 @@ Issues: [#253](https://github.com/danielluis07/clickstudio-bots/issues/253) (par
 [#258](https://github.com/danielluis07/clickstudio-bots/issues/258) (failed charges, Grace period, reconciliation),
 [#259](https://github.com/danielluis07/clickstudio-bots/issues/259) (changing the card),
 [#260](https://github.com/danielluis07/clickstudio-bots/issues/260) (cancelling),
-[#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings).
+[#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings),
+[#292](https://github.com/danielluis07/clickstudio-bots/issues/292) (Subscription attempts).
 Decision: [ADR 0012](adr/0012-mercado-pago-subscriptions-with-card-payment-brick.md).
 Terms: `GLOSSARY.md` → Billing.
 
@@ -119,9 +120,10 @@ and Mercado Pago's **Card Payment Brick**. The Brick loads from
 Pago's iframe and turns the card into a token there. Only that token and the
 payer email reach `subscribeAction`; card data never reaches our server.
 
-`billing.subscribe` then creates a `preapproval` with the card token, the
-Plan's amount in BRL, a monthly frequency, `external_reference` set to the
-Tenant's id and `status: "authorized"`:
+`billing.subscribe` records a [Subscription attempt](#subscription-attempts),
+then creates a `preapproval` with the card token, the Plan's amount in BRL, a
+monthly frequency, `external_reference` set to the attempt's reference and
+`status: "authorized"`:
 
 - **During the Trial**, `start_date` is the Trial end, so the first charge is
   on that day.
@@ -136,7 +138,79 @@ next charge date. A Tenant whose Subscription isn't `cancelled` can't
 subscribe again; a cancelled one is replaced. If two subscribes race, one row
 wins and the other `preapproval` is cancelled at Mercado Pago. A `preapproval`
 that Mercado Pago doesn't authorize at once is cancelled and reported to the
-owner as a refused card.
+owner as a refused card. If either cancel fails, the owner gets the same
+answer, `billing_subscribe_failed` is reported and the sweep cancels it.
+
+## Subscription attempts
+
+A `preapproval` can exist at Mercado Pago without us knowing: the create times
+out, its answer can't be read, or our database fails after it. It would charge
+the card every month unseen. So every subscribe is one `subscription_attempt`
+row (`modules/billing/attempts.ts`), written **before** Mercado Pago is called.
+It keeps what is needed to find and adopt whatever it creates: the payer email,
+the card's last 4 digits and its own `reference`.
+
+- **`reference`** is sent as `external_reference`: the Tenant's id, `_`, and 24
+  random hex digits. The whole is at most 64 letters, digits, `-` and `_`.
+- The attempt's id is sent as **`X-Idempotency-Key`**. Nothing relies on it:
+  Mercado Pago doesn't document it for `preapproval`.
+
+An attempt is **open** (`outcome` is null) until we know what came of it:
+`subscribed`, `duplicate` (a `preapproval` we cancelled) or `nothing` (refused,
+or never found). 408, 409, 429, 5xx, a timeout and an unreadable answer leave
+it open. Any other 4xx refuses the card and closes it.
+
+**Adopted or cancelled.** Three paths find what an open attempt created, and
+all settle it the same way (`settlePreapproval`):
+
+1. **A notification** about a `preapproval` we don't know, or about a payment
+   of one, whose `external_reference` is an attempt's or names one of our
+   Tenants. This works for a closed attempt too.
+2. **The sweep's** `settle-subscription-attempts` task, with billing on or off,
+   before billing is enforced. It looks for every open attempt older than 60
+   seconds (a newer one's own answer may still come), up to 20 a run, the ones
+   looked for longest ago first. The first failed call ends the run and is
+   reported as `sweep_task_failed`. An attempt is given up on once a search
+   three days after it finds nothing.
+3. **The owner's retry**, before anything new is created. If the first try did
+   create the Subscription, that one is kept, with the card of the first try,
+   and the owner is told so. If Mercado Pago can't be reached, nothing is
+   created.
+
+An `authorized` one becomes the Tenant's Subscription if the Tenant has none or
+only a cancelled one. Otherwise it is cancelled. A paused Subscription counts
+as having one, since it may be resumed. Before cancelling, the stored
+Subscription is re-read, in case Mercado Pago cancelled it without us hearing.
+One that isn't `authorized` is cancelled too.
+
+**Unwanted.** What an attempt created is cancelled, never adopted, once
+`unwanted_at` is set. That happens when it lost to another subscribe, when
+Mercado Pago didn't authorize it at once, and for all of a Tenant's attempts
+when its Subscription is cancelled by the owner or with the Tenant. Otherwise a
+leftover found after the owner cancelled would subscribe them again.
+
+**After adopting**, its latest charge is applied as a notification would be. A
+Tenant Suspended since the attempt, because we didn't know it had subscribed,
+is no longer Suspended. One Suspended before it waits for its charge, as in any
+subscribe. An adopted Subscription shows the last 4 digits stored with the
+attempt.
+
+**Reports.** Each is one Sentry issue per Tenant:
+
+| Kind | Meaning |
+| --- | --- |
+| `billing_preapproval_adopted` | One we had no record of became the Subscription. Only logged while its subscribe may still be running (60 seconds): a notification can arrive before the answer. |
+| `billing_preapproval_cancelled` | One was cancelled. |
+| `billing_duplicate_charged` | A cancelled one had an approved Charge. **A person must refund it** in Mercado Pago's panel; nothing is refunded automatically. The Charge is in the owner's payment history. |
+
+**Not ours.** A `preapproval` whose reference is neither an attempt's nor names
+one of our Tenants belongs to another application on the account and is left
+alone. Two environments that share an account must therefore not share Tenant
+ids (a database copied from the other): each would adopt or cancel the other's.
+
+Subscribing again before Mercado Pago's search finds the first `preapproval`
+creates a second one. It isn't prevented, and it doesn't last: the first
+notification or sweep to see the older one cancels it.
 
 ## Changing the card
 
@@ -225,8 +299,9 @@ keeps its Bot for the month it paid for, and then must subscribe again.
    documented to be re-signed, and a replay changes nothing.
 2. **Fetch, never trust the body.** The topic decides what is fetched:
    `GET /preapproval/{id}`, `GET /authorized_payments/{id}` and then its
-   payment, or `GET /v1/payments/{id}`. A resource that isn't one of our
-   Subscriptions is ignored, as are other topics.
+   payment, or `GET /v1/payments/{id}`. A `preapproval` we don't know is
+   [adopted or cancelled](#subscription-attempts) if it is ours, and ignored
+   if it isn't, as are other topics.
 3. **Apply idempotently.** A preapproval's state is stored unless a newer
    one (Mercado Pago's `last_modified`) already is. So a repeated or
    out-of-order notification changes nothing more, and no dedupe table is
@@ -240,8 +315,8 @@ keeps its Bot for the month it paid for, and then must subscribe again.
    - an `approved` payment, found through its authorized payment;
    - an `approved` payment linked to the Subscription
      (`point_of_interaction.transaction_data.subscription_id` or
-     `metadata.preapproval_id`), or else to the Tenant through its
-     `external_reference`;
+     `metadata.preapproval_id`), or else through its `external_reference`
+     to the attempt that made the Subscription;
    - the preapproval's own `summarized.last_charged_date` and
      `last_charged_amount`, read on every `subscription_preapproval`
      notification.
@@ -268,7 +343,8 @@ that is later approved shows both attempts. A later status of the same payment
 already stored (the payment's `date_last_updated`), so out-of-order
 notifications never roll a refund back. A payment of a Subscription the owner
 has since replaced still updates its stored Charge, so a late refund shows,
-though nothing new is stored for it. The card check, below the Subscription's
+though nothing new is stored for it. A Charge of a `preapproval` cancelled as a
+duplicate is stored too. The card check, below the Subscription's
 amount, isn't listed.
 
 The history starts with the first payment notified after this change: there
@@ -480,3 +556,27 @@ Checked on 2026-11-27, for changing the card:
 - **Resuming a paused Subscription**: the management docs pause and
   reactivate with `status`. Confirm that a Subscription Mercado Pago paused
   after failed retries accepts `status: "authorized"` with a new card.
+
+Checked on 2026-11-30, for Subscription attempts, in the API reference and the
+Node SDK's source. None of it was tried in the sandbox:
+
+- **`X-Idempotency-Key` on `POST /preapproval`**: not documented. The SDK sends
+  one on every POST, with a new random key for each call. Confirm in the
+  sandbox whether two creates with the same key and card token return the same
+  `preapproval`.
+- **Finding a `preapproval` by `external_reference`**: `GET /preapproval/search`
+  documents `q`, `payer_email`, `payer_id`, `preapproval_plan_id`,
+  `transaction_amount`, `semaphore`, `status`, `sort`, `offset` and `limit`, and
+  no `external_reference` filter. The adapter searches by `payer_email` and
+  matches the reference itself. Confirm that `payer_email` finds a
+  `preapproval` created with that email. Until then, only notifications are
+  sure to find one.
+- **How soon the search finds a new one**: not documented. Hence the three days.
+- **`external_reference` length and characters**: "free text", with no limit
+  given. Confirm that 61 characters are accepted and returned whole, and copied
+  to the payments.
+- **Status spelling**: the search reference says `canceled`, everything else
+  `cancelled`. The status is always read from `GET /preapproval/{id}`.
+- **A notification about another application's `preapproval`**: the answer to
+  `GET /preapproval/{id}` for one our token can't read isn't documented. A 404
+  for a payment's `preapproval` is ignored; anything else is retried.

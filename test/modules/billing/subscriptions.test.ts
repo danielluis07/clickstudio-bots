@@ -102,7 +102,8 @@ test("an owner on Trial subscribes: the Subscription is active and the first cha
       amountCents: planAmountCents,
       startDate: new Date("2026-12-31T12:00:00Z"),
       reason: "ClickStudio Bots: plano mensal",
-      externalReference: "tenant",
+      externalReference: expect.stringMatching(/^tenant_[0-9a-f]{24}$/),
+      idempotencyKey: expect.any(String),
       backUrl: "https://bots.example.com/painel/assinatura",
     },
   ]);
@@ -295,7 +296,11 @@ test("a preapproval notification stores Mercado Pago's current state, and an old
   expect(await billing().checkout(owner)).toMatchObject({ subscription: { status: "cancelled" } });
 
   // Another preapproval on the account, and other topics, are ignored.
-  gateway.subscriptions.set("someone-else", { ...current, id: "someone-else" });
+  gateway.subscriptions.set("someone-else", {
+    ...current,
+    id: "someone-else",
+    externalReference: "another-app",
+  });
   await billing().receiveNotification({ type: "subscription_preapproval", id: "someone-else" });
   await billing().receiveNotification({ type: "merchant_order", id: "1" });
   expect(await billing().checkout(owner)).toMatchObject({ subscription: { status: "cancelled" } });

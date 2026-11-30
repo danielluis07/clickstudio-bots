@@ -83,6 +83,20 @@ test("a Suspended owner is told the Bot returns once the charge is approved", as
   });
 });
 
+test("an owner who tries again is told the first attempt's Subscription was kept", async () => {
+  const owner = await seedMember("owner");
+  gateway.loseNextAnswer();
+  const diagnostics = createTestDiagnostics();
+  expect(await actionAs(owner, diagnostics)(card)).toMatchObject({ status: "error" });
+  expect(diagnostics.alerts.map(({ kind }) => kind)).toEqual(["billing_subscribe_failed"]);
+
+  expect(await actionAs(owner)(card)).toEqual({
+    status: "success",
+    message:
+      'Sua tentativa anterior já tinha criado a assinatura, então ela foi mantida com o cartão daquela tentativa. A próxima cobrança será em 31/12/2026. Para usar outro cartão, escolha "Alterar cartão".',
+  });
+});
+
 test("refusals and bad input come back in pt-BR", async () => {
   const owner = await seedMember("owner");
   expect(await actionAs(owner)({ ...card, payerEmail: "not-an-email" })).toEqual({

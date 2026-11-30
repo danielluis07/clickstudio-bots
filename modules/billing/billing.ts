@@ -4,6 +4,7 @@ import { organization } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, recordAdminActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
+import type { Diagnostics } from "@/platform/diagnostics";
 import {
   createSubscriptions,
   hasActiveSubscription,
@@ -28,12 +29,15 @@ export const createBilling = ({
   enabled,
   subscriptions = null,
   warnings = null,
+  diagnostics,
 }: {
   db: Database;
   clock: Clock;
   enabled: boolean;
   subscriptions?: SubscriptionsConfig | null;
   warnings?: WarningsConfig | null;
+  // Told of preapprovals found at Mercado Pago that we had no record of.
+  diagnostics?: Diagnostics;
 }) => {
   const trialEndFrom = (start: Date) => new Date(start.getTime() + trialMs);
   const { sendWarnings, sendChargeFailed } = createWarnings({
@@ -47,6 +51,7 @@ export const createBilling = ({
     clock,
     enabled,
     config: subscriptions,
+    diagnostics,
     onRefusedCharge: sendChargeFailed,
   });
 

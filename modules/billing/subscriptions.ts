@@ -17,6 +17,9 @@ import { organization, subscription, subscriptionCharge } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
+import { reportError, type Diagnostics } from "@/platform/diagnostics";
+import { createAttempts } from "@/modules/billing/attempts";
+import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
 import type {
   ProviderPayment,
   ProviderSubscription,
@@ -26,12 +29,6 @@ import type {
 // The Plan: one flat monthly price, in centavos (R$ 99,90).
 export const planAmountCents = 9990;
 const planReason = "ClickStudio Bots: plano mensal";
-
-// Mercado Pago's statuses for a Subscription that charges the card, and for
-// one that never will again.
-const activeStatus = "authorized";
-const pausedStatus = "paused";
-export const cancelledStatus = "cancelled";
 
 // The Grace period (ADR 0012): how long after a failed monthly charge the
 // Tenant keeps its Bot while Mercado Pago retries.
@@ -94,12 +91,14 @@ export const createSubscriptions = ({
   clock,
   enabled,
   config,
+  diagnostics,
   onRefusedCharge,
 }: {
   db: Database;
   clock: Clock;
   enabled: boolean;
   config: SubscriptionsConfig | null;
+  diagnostics?: Diagnostics;
   // Told of the Tenant after a refused payment's notification is
   // applied, card checks and repeated notifications included. Must not throw.
   onRefusedCharge: (tenantId: string) => Promise<void>;
@@ -273,18 +272,20 @@ export const createSubscriptions = ({
     lte(subscriptionCharge.providerModifiedAt, payment.modifiedAt);
 
   // Stores the Charge for the owner's payment history, unless a newer state
-  // of it is already stored.
+  // of it is already stored. Returns whether it stored one: a card check isn't.
   const storeCharge = async (row: OurSubscription, payment: ProviderPayment) => {
-    if (isCardCheck(row, payment.amountCents)) return;
+    if (isCardCheck(row, payment.amountCents)) return false;
     const values = chargeValues(payment);
-    await db
+    const [stored] = await db
       .insert(subscriptionCharge)
       .values({ tenantId: row.tenantId, mercadoPagoId: payment.id, ...values })
       .onConflictDoUpdate({
         target: subscriptionCharge.mercadoPagoId,
         set: values,
         setWhere: notNewerThan(payment),
-      });
+      })
+      .returning({ id: subscriptionCharge.id });
+    return Boolean(stored);
   };
 
   // A payment that is no longer one of our Subscriptions' (it charged one
@@ -314,18 +315,53 @@ export const createSubscriptions = ({
     if (payment.status === "rejected") await onRefusedCharge(row.tenantId);
   };
 
-  // The Subscription a payment charged: the one it names, else (since that
-  // field isn't in the payments reference) the one of the Tenant its external
-  // reference names.
-  const subscriptionOfPayment = (payment: ProviderPayment) => {
-    if (payment.subscriptionId) return ourSubscription({ mercadoPagoId: payment.subscriptionId });
-    if (payment.externalReference) return ourSubscription({ tenantId: payment.externalReference });
-    return null;
+  // Applies the Subscription's most recent charge, whose notification may
+  // have been lost.
+  const applyLatestCharge = async (row: OurSubscription) => {
+    const { gateway } = config!;
+    const latest = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
+    if (latest?.paymentId) await applyPayment(row, await gateway.fetchPayment(latest.paymentId));
   };
 
-  // Cancels a preapproval we won't keep. A failure here leaves a Subscription
-  // in Mercado Pago's panel that charges nobody's Tenant, so it is rethrown
-  // only when nothing else is.
+  const attempts = createAttempts({
+    db,
+    clock,
+    config,
+    diagnostics,
+    ourSubscription,
+    applySubscription,
+    applyLatestCharge,
+    storeCharge,
+  });
+
+  // The Subscription a payment charged, when only its external reference says
+  // (the Subscription's id isn't in the payments reference): the one of the
+  // attempt it names, or of the Tenant.
+  const subscriptionByReference = async (reference: string) => {
+    const mercadoPagoId = await attempts.preapprovalOf(reference);
+    if (mercadoPagoId) return { mercadoPagoId };
+    const row = await ourSubscription({ tenantId: reference });
+    return row && { mercadoPagoId: row.mercadoPagoId };
+  };
+
+  // A payment's notification: settles it on the Subscription it charged. One
+  // we don't know is settled first, since it may be ours.
+  const receivePayment = async (payment: ProviderPayment, subscriptionId: string | null) => {
+    const charged = subscriptionId
+      ? { mercadoPagoId: subscriptionId }
+      : payment.externalReference && (await subscriptionByReference(payment.externalReference));
+    if (!charged) return void (await refreshStoredCharge(payment));
+    let row = await ourSubscription(charged);
+    if (!row) {
+      const unknown = await attempts.settleUnknownId(charged.mercadoPagoId);
+      if (unknown?.outcome === "duplicate") return attempts.recordDuplicateCharge(unknown, payment);
+      row = await ourSubscription(charged);
+    }
+    if (row) await settle(row, payment);
+    else await refreshStoredCharge(payment);
+  };
+
+  // Cancels a Subscription at Mercado Pago.
   const cancel = (id: string) => config!.gateway.updateSubscription(id, { status: "cancelled" });
 
   // Cancels one of our Subscriptions at Mercado Pago, so it is never charged
@@ -338,8 +374,11 @@ export const createSubscriptions = ({
   // Mercado Pago is called and kept if the call fails: it counts only once
   // the status is cancelled, so neither the cancellation's own notification
   // nor a call that timed out after Mercado Pago cancelled loses the paid
-  // month. A cancel tried again recomputes it.
-  const cancelKeepingPaidPeriod = async (mercadoPagoId: string) => {
+  // month. A cancel tried again recomputes it. Before all that, whatever the
+  // Tenant's attempts left at Mercado Pago becomes unwanted, so none of it is
+  // adopted once the Subscription is cancelled.
+  const cancelKeepingPaidPeriod = async (tenantId: string, mercadoPagoId: string) => {
+    await attempts.disown(tenantId);
     const current = await config!.gateway.fetchSubscription(mercadoPagoId);
     await applySubscription(current);
     if (current.status === cancelledStatus) return;
@@ -418,13 +457,29 @@ export const createSubscriptions = ({
     // Subscribes the scope's Tenant with a card token from the Brick. During
     // the Trial the first charge is on the Trial end; otherwise (Suspended,
     // or billing off) the card is charged now. A Tenant whose Subscription
-    // isn't cancelled can't subscribe again.
+    // isn't cancelled can't subscribe again. An attempt that never got its
+    // answer is settled first: if it did create the Subscription, that one is
+    // kept and nothing new is created (`recovered`).
     async subscribe(scope: TenantScope, card: BrickCard & { payerEmail: string }) {
       if (!(await canManage(scope))) return forbidden;
       if (!config) return { ok: false as const, error: "unavailable" as const };
+      const alreadySubscribed = { ok: false as const, error: "already_subscribed" as const };
+      if (!canSubscribeOver(await storedSubscription(scope.tenantId))) return alreadySubscribed;
+
+      const recovered = await attempts.settleOpenOf(scope.tenantId);
       const previous = await storedSubscription(scope.tenantId);
-      if (!canSubscribeOver(previous))
-        return { ok: false as const, error: "already_subscribed" as const };
+      if (previous && !canSubscribeOver(previous)) {
+        if (!recovered) return alreadySubscribed;
+        const { suspended } = await tenantState(scope.tenantId);
+        const { nextChargeAt } = previous;
+        return {
+          ok: true as const,
+          firstChargeAt: nextChargeAt && nextChargeAt > clock.now() ? nextChargeAt : null,
+          afterPaidMonth: false,
+          suspended,
+          recovered: true,
+        };
+      }
 
       // The first charge waits for the Trial end, or for the end of the month
       // a cancelled Subscription already paid for, so nothing is charged twice.
@@ -435,58 +490,46 @@ export const createSubscriptions = ({
       const paidEnd = ahead(previous?.paidUntil);
       const afterPaidMonth = Boolean(paidEnd && (!trialEnd || paidEnd > trialEnd));
       const startDate = afterPaidMonth ? paidEnd : trialEnd;
+      // A failure from here on leaves the attempt open: if the Subscription
+      // was created, its notification, the sweep or a retry adopts it.
+      const attempt = await attempts.open(scope.tenantId, card);
       const created = await config.gateway.createSubscription({
         cardToken: card.cardToken,
         payerEmail: card.payerEmail,
         amountCents: planAmountCents,
         startDate,
         reason: planReason,
-        externalReference: scope.tenantId,
+        externalReference: attempt.reference,
+        idempotencyKey: attempt.id,
         backUrl: `${config.appUrl}/painel/assinatura`,
       });
-      if (!created.ok) return { ok: false as const, error: "card_rejected" as const };
+      const cardRejected = { ok: false as const, error: "card_rejected" as const };
+      if (!created.ok) {
+        await attempts.close(attempt, "nothing");
+        return cardRejected;
+      }
       const provider = created.subscription;
+      await attempts.recordPreapproval(attempt, provider.id);
+      // Cancels it now, or leaves it to the sweep if that fails. The owner's
+      // answer is the same either way.
+      const discard = () =>
+        attempts.discard(attempt, provider.id).catch((error) =>
+          reportError(diagnostics, "billing_subscribe_failed", error, {
+            tenantId: scope.tenantId,
+          }),
+        );
       // With a card token Mercado Pago authorizes at once or refuses. Anything
-      // else would charge later without us knowing it is ours.
+      // else might charge later.
       if (provider.status !== activeStatus) {
-        await cancel(provider.id);
-        return { ok: false as const, error: "card_rejected" as const };
+        await discard();
+        return cardRejected;
       }
-
-      const values = {
-        mercadoPagoId: provider.id,
-        status: provider.status,
-        payerEmail: provider.payerEmail ?? card.payerEmail,
-        amountCents: provider.amountCents,
-        nextChargeAt: provider.nextChargeAt,
-        providerModifiedAt: provider.modifiedAt,
-        graceEndsAt: null,
-        lastChargedAt: null,
-        paidUntil: null,
-        cardBrand: provider.cardBrand,
-        cardLastFour: card.lastFourDigits ?? null,
-      };
-      let stored: { id: string } | undefined;
-      try {
-        // Replaces only a cancelled Subscription, so of two subscribes at once
-        // one is stored and the other cancelled below.
-        [stored] = await db
-          .insert(subscription)
-          .values({ tenantId: scope.tenantId, ...values })
-          .onConflictDoUpdate({
-            target: subscription.tenantId,
-            set: values,
-            setWhere: eq(subscription.status, cancelledStatus),
-          })
-          .returning({ id: subscription.id });
-      } catch (error) {
-        await cancel(provider.id).catch(() => {});
-        throw error;
+      // Of two subscribes at once one is stored and the other cancelled.
+      if ((await attempts.store(scope.tenantId, provider, attempt)) === "taken") {
+        await discard();
+        return alreadySubscribed;
       }
-      if (!stored) {
-        await cancel(provider.id);
-        return { ok: false as const, error: "already_subscribed" as const };
-      }
+      await attempts.close(attempt, "subscribed", provider.id);
       return {
         ok: true as const,
         firstChargeAt: startDate,
@@ -494,6 +537,8 @@ export const createSubscriptions = ({
         // rather than for the Trial end.
         afterPaidMonth,
         suspended,
+        // Whether an earlier attempt had already made it.
+        recovered: false,
       };
     },
 
@@ -539,7 +584,7 @@ export const createSubscriptions = ({
       if (!stored || stored.status === cancelledStatus)
         return { ok: false as const, error: "no_subscription" as const };
 
-      await cancelKeepingPaidPeriod(stored.mercadoPagoId);
+      await cancelKeepingPaidPeriod(scope.tenantId, stored.mercadoPagoId);
       const after = await storedSubscription(scope.tenantId);
       const { suspended } = await tenantState(scope.tenantId);
       return { ok: true as const, endsAt: after && botActiveUntil(after, suspended) };
@@ -555,45 +600,47 @@ export const createSubscriptions = ({
     async cancelForCanceledTenants() {
       if (!config) return 0;
       const due = await db
-        .select({ mercadoPagoId: subscription.mercadoPagoId })
+        .select({ tenantId: subscription.tenantId, mercadoPagoId: subscription.mercadoPagoId })
         .from(subscription)
         .innerJoin(organization, eq(organization.id, subscription.tenantId))
         .where(and(isNotNull(organization.canceledAt), ne(subscription.status, cancelledStatus)))
         .orderBy(sql`${subscription.reconciledAt} asc nulls first`, asc(subscription.id))
         .limit(reconcileBatch);
-      for (const { mercadoPagoId } of due) {
+      for (const { tenantId, mercadoPagoId } of due) {
         await db
           .update(subscription)
           .set({ reconciledAt: clock.now() })
           .where(eq(subscription.mercadoPagoId, mercadoPagoId));
-        await cancelKeepingPaidPeriod(mercadoPagoId);
+        await cancelKeepingPaidPeriod(tenantId, mercadoPagoId);
       }
       return due.length;
     },
 
     // A verified Mercado Pago notification. The body is only a signal: the
     // resource is fetched from Mercado Pago and applied idempotently, so a
-    // repeated or out-of-order notification changes nothing more. Topics
-    // other than these are ignored.
+    // repeated or out-of-order notification changes nothing more. One about a
+    // preapproval we don't know whose reference names one of our Tenants is
+    // never ignored: it is adopted or cancelled. Other topics are ignored.
     async receiveNotification({ type, id }: { type: string; id: string }) {
       if (!config) return;
       const { gateway } = config;
       if (type === "subscription_preapproval") {
-        await applySubscription(await gateway.fetchSubscription(id));
+        const provider = await gateway.fetchSubscription(id);
+        if (await ourSubscription({ mercadoPagoId: id })) await applySubscription(provider);
+        else await attempts.settleUnknown(provider);
       } else if (type === "subscription_authorized_payment") {
         const invoice = await gateway.fetchAuthorizedPayment(id);
         if (!invoice.paymentId) return;
         const payment = await gateway.fetchPayment(invoice.paymentId);
-        const row = await ourSubscription({ mercadoPagoId: invoice.subscriptionId });
-        if (row) await settle(row, payment);
-        else await refreshStoredCharge(payment);
+        await receivePayment(payment, invoice.subscriptionId);
       } else if (type === "payment") {
         const payment = await gateway.fetchPayment(id);
-        const row = await subscriptionOfPayment(payment);
-        if (row) await settle(row, payment);
-        else await refreshStoredCharge(payment);
+        await receivePayment(payment, payment.subscriptionId);
       }
     },
+
+    // Run by every sweep, with billing on or off, before `reconcile`.
+    settleAttempts: attempts.settleDue,
 
     // Run by the sweep before it enforces deadlines: re-reads from Mercado
     // Pago what a lost notification would have told us. To keep each run
@@ -629,9 +676,7 @@ export const createSubscriptions = ({
           .set({ reconciledAt: clock.now() })
           .where(eq(subscription.mercadoPagoId, row.mercadoPagoId));
         await applySubscription(await gateway.fetchSubscription(row.mercadoPagoId));
-        const latestCharge = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
-        if (latestCharge?.paymentId)
-          await applyPayment(row, await gateway.fetchPayment(latestCharge.paymentId));
+        await applyLatestCharge(row);
       }
     },
   };

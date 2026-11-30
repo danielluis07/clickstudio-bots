@@ -10,12 +10,19 @@ export type TestSubscriptionGateway = SubscriptionGateway & {
   created: NewProviderSubscription[];
   updates: { id: string; change: { status: "cancelled" } }[];
   cardChanges: { id: string; cardToken: string; resume: boolean }[];
+  searches: { payerEmail: string; externalReference: string }[];
   // Mercado Pago's own records, which tests change to simulate its side.
   subscriptions: Map<string, ProviderSubscription>;
   payments: Map<string, ProviderPayment>;
   // In the order Mercado Pago made them.
   authorizedPayments: Map<string, { subscriptionId: string; paymentId: string | null }>;
   rejectNext(): void;
+  // The next create succeeds at Mercado Pago, and its answer never arrives.
+  loseNextAnswer(): void;
+  // Every cancel fails until told otherwise.
+  failCancels(failing: boolean): void;
+  // Mercado Pago's search finds nothing until told otherwise.
+  hideFromSearch(hidden: boolean): void;
   // Mercado Pago's monthly billing: charges every `authorized` Subscription
   // whose charge is due, approved, and moves its next charge a month ahead.
   // Returns the Subscriptions it charged. A cancelled one is never charged.
@@ -32,7 +39,11 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
   const subscriptions = new Map<string, ProviderSubscription>();
   const payments = new Map<string, ProviderPayment>();
   const authorizedPayments: TestSubscriptionGateway["authorizedPayments"] = new Map();
+  const searches: TestSubscriptionGateway["searches"] = [];
   let reject = false;
+  let loseAnswer = false;
+  let cancelsFail = false;
+  let hidden = false;
   const rejected = () => {
     const was = reject;
     reject = false;
@@ -49,11 +60,21 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     created,
     updates,
     cardChanges,
+    searches,
     subscriptions,
     payments,
     authorizedPayments,
     rejectNext: () => {
       reject = true;
+    },
+    loseNextAnswer: () => {
+      loseAnswer = true;
+    },
+    failCancels: (failing) => {
+      cancelsFail = failing;
+    },
+    hideFromSearch: (value) => {
+      hidden = value;
     },
     runCharges() {
       const now = clock.now();
@@ -100,12 +121,28 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
         lastCharge: null,
         modifiedAt: clock.now(),
         cardBrand: "visa",
+        externalReference: subscription.externalReference,
       };
       subscriptions.set(record.id, record);
+      if (loseAnswer) {
+        loseAnswer = false;
+        throw new Error("Mercado Pago timed out");
+      }
       return { ok: true, subscription: structuredClone(record) };
     },
     fetchSubscription: async (id) => found(subscriptions, id),
+    findSubscription: async (id) => (subscriptions.has(id) ? found(subscriptions, id) : null),
+    async searchSubscriptions(by) {
+      searches.push(by);
+      return [...subscriptions.values()]
+        .filter(
+          ({ payerEmail, externalReference }) =>
+            !hidden && payerEmail === by.payerEmail && externalReference === by.externalReference,
+        )
+        .map(({ id }) => id);
+    },
     async updateSubscription(id, change) {
+      if (cancelsFail) throw new Error("Mercado Pago timed out");
       updates.push({ id, change });
       const record = found(subscriptions, id);
       const updated = {

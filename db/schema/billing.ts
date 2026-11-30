@@ -1,3 +1,4 @@
+import { isNull } from "drizzle-orm";
 import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization } from "@/db/schema/tenancy";
 import { id, timestamps } from "@/db/columns";
@@ -42,6 +43,47 @@ export const subscription = pgTable("subscription", {
   providerModifiedAt: timestamp("provider_modified_at", { withTimezone: true }).notNull(),
   ...timestamps(),
 });
+
+export const subscriptionAttemptOutcomes = ["subscribed", "duplicate", "nothing"] as const;
+
+// One Subscription attempt, recorded before Mercado Pago is called, so a
+// `preapproval` whose answer never arrived is still found and adopted or
+// cancelled (#292). Written only by `modules/billing`. Its id is sent as
+// `X-Idempotency-Key`.
+export const subscriptionAttempt = pgTable(
+  "subscription_attempt",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    // The preapproval's `external_reference`: the Tenant's id, then this
+    // attempt's own suffix.
+    reference: text("reference").notNull().unique(),
+    attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
+    // What the Subscription is stored with if it is adopted, and the email
+    // Mercado Pago is searched by.
+    payerEmail: text("payer_email").notNull(),
+    cardLastFour: text("card_last_four"),
+    // The preapproval it created, once known.
+    mercadoPagoId: text("mercado_pago_id"),
+    // What came of it; null while it may have created something not seen yet.
+    // `subscribed`: the Tenant's Subscription. `duplicate`: a preapproval that
+    // was cancelled. `nothing`: refused, or never found.
+    outcome: text("outcome", { enum: subscriptionAttemptOutcomes }),
+    // Set once whatever it created must be cancelled rather than adopted: it
+    // lost to another subscribe, or the owner cancelled after it.
+    unwantedAt: timestamp("unwanted_at", { withTimezone: true }),
+    // When the sweep last looked for what it created, so each run starts with
+    // the ones looked for longest ago.
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    index("subscription_attempt_tenant_idx").on(t.tenantId),
+    index("subscription_attempt_open_idx").on(t.checkedAt).where(isNull(t.outcome)),
+  ],
+);
 
 // One Charge of a Tenant's Subscription: a Mercado Pago payment, kept up to
 // date by its notifications, for the owner's payment history. Written only by

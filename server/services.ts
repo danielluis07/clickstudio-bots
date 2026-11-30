@@ -90,6 +90,7 @@ export const billing = createBilling({
   enabled: env.BILLING_ENABLED,
   subscriptions: mercadoPago ? { gateway: mercadoPago, appUrl: env.APP_URL } : null,
   warnings: { mailer, appUrl: env.APP_URL },
+  diagnostics,
 });
 
 // Unconfigured, it refuses notifications, so Mercado Pago keeps retrying them.
@@ -265,6 +266,10 @@ export const sweepRoute = createSweepRoute({
       name: "check-channel-health",
       run: () => sweepChannelHealth({ ...base, diagnostics }),
     },
+    // Before billing is enforced, so a Tenant that did subscribe isn't
+    // Suspended. With billing on or off: a platform administrator may
+    // subscribe before launch.
+    { name: "settle-subscription-attempts", run: () => billing.settleAttempts() },
     // Before the Bot's own recovery, so a Tenant whose Trial just ended gets
     // no stranded turn re-enqueued in the same run.
     { name: "enforce-billing", run: () => billing.sweep() },

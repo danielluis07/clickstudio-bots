@@ -27,6 +27,12 @@ const resourceId = (id: string) => {
 const centsOf = (amount: number) => Math.round(amount * 100);
 const dateOf = (value: string | null | undefined) => (value ? new Date(value) : null);
 
+// Ours is text, but the search reference's example shows a number.
+const externalReferenceSchema = z
+  .union([z.string(), z.number()])
+  .nullish()
+  .transform((value) => (value ? String(value) : null));
+
 const preapprovalSchema = z.object({
   id: z.string().min(1),
   status: z.string().min(1),
@@ -44,6 +50,14 @@ const preapprovalSchema = z.object({
   // The card's brand (`visa`, `master`, …). The preapproval reference
   // returns no last digits of the card.
   payment_method_id: z.string().nullish(),
+  external_reference: externalReferenceSchema,
+});
+
+const preapprovalSearchSchema = z.object({
+  paging: z.object({ total: z.number() }),
+  results: z.array(
+    z.object({ id: z.string().min(1), external_reference: externalReferenceSchema }),
+  ),
 });
 
 const paymentSchema = z.object({
@@ -90,14 +104,24 @@ const toSubscription = (body: unknown) => {
         : null,
     modifiedAt: new Date(preapproval.last_modified),
     cardBrand: preapproval.payment_method_id || null,
+    externalReference: preapproval.external_reference,
   };
 };
 
-// A 4xx is Mercado Pago refusing the card or the request.
+const httpStatusOf = (error: unknown) =>
+  error instanceof MercadoPagoRequestError ? error.httpStatus : undefined;
+
+// A timeout, a conflict (an idempotency key already used) and a rate limit
+// don't refuse the card, nor say that nothing was created.
+const unsettledStatuses = [408, 409, 429];
+
+// Any other 4xx is Mercado Pago refusing the card or the request.
 const isRefusal = (error: unknown) => {
-  const status = error instanceof MercadoPagoRequestError ? error.httpStatus : undefined;
-  return Boolean(status && status >= 400 && status < 500);
+  const status = httpStatusOf(error);
+  return Boolean(status && status >= 400 && status < 500 && !unsettledStatuses.includes(status));
 };
+
+const searchPageSize = 50;
 
 // Subscriptions (`preapproval`) and the payments that settle them, on Mercado
 // Pago's REST API. Implements `SubscriptionGateway` (`modules/billing`).
@@ -108,7 +132,12 @@ export const createMercadoPagoGateway = ({
   accessToken: string;
   fetch?: (url: string | URL, init?: RequestInit) => Promise<Response>;
 }) => {
-  const call = async (method: string, path: string, body?: object) => {
+  const call = async (
+    method: string,
+    path: string,
+    body?: object,
+    headers: Record<string, string> = {},
+  ) => {
     let response: Response;
     try {
       response = await fetch(`${apiUrl}${path}`, {
@@ -116,6 +145,7 @@ export const createMercadoPagoGateway = ({
         headers: {
           Authorization: `Bearer ${accessToken}`,
           ...(body ? { "Content-Type": "application/json" } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(10_000),
@@ -138,10 +168,11 @@ export const createMercadoPagoGateway = ({
       startDate: Date | null;
       reason: string;
       externalReference: string;
+      idempotencyKey: string;
       backUrl: string;
     }) {
       try {
-        const created = await call("POST", "/preapproval", {
+        const body = {
           reason: subscription.reason,
           external_reference: subscription.externalReference,
           payer_email: subscription.payerEmail,
@@ -155,6 +186,10 @@ export const createMercadoPagoGateway = ({
           },
           back_url: subscription.backUrl,
           status: "authorized",
+        };
+        // The header isn't documented for preapprovals, so nothing relies on it.
+        const created = await call("POST", "/preapproval", body, {
+          "X-Idempotency-Key": subscription.idempotencyKey,
         });
         return { ok: true as const, subscription: toSubscription(created) };
       } catch (error) {
@@ -165,6 +200,36 @@ export const createMercadoPagoGateway = ({
 
     async fetchSubscription(id: string) {
       return toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+    },
+
+    async findSubscription(id: string) {
+      try {
+        return toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+      } catch (error) {
+        if (httpStatusOf(error) === 404) return null;
+        throw error;
+      }
+    },
+
+    // `GET /preapproval/search` has no filter by external reference, so all of
+    // the payer's are read and matched here.
+    async searchSubscriptions(by: { payerEmail: string; externalReference: string }) {
+      const ids: string[] = [];
+      let offset = 0;
+      while (true) {
+        const query = new URLSearchParams({
+          payer_email: by.payerEmail,
+          offset: String(offset),
+          limit: String(searchPageSize),
+        });
+        const page = preapprovalSearchSchema.parse(
+          await call("GET", `/preapproval/search?${query}`),
+        );
+        for (const found of page.results)
+          if (found.external_reference === by.externalReference) ids.push(found.id);
+        offset += page.results.length;
+        if (!page.results.length || offset >= page.paging.total) return ids;
+      }
     },
 
     async updateSubscription(id: string, change: { status: "cancelled" }) {

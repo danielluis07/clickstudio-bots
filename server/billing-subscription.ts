@@ -76,6 +76,11 @@ export const createSubscribeAction =
       return { status: "error", message: unreachableMessage };
     }
     if (!result.ok) return { status: "error", message: errorMessages[result.error] };
+    if (result.recovered)
+      return {
+        status: "success",
+        message: `Sua tentativa anterior já tinha criado a assinatura, então ela foi mantida com o cartão daquela tentativa.${result.firstChargeAt ? ` A próxima cobrança será em ${formatDate(result.firstChargeAt)}.` : ""} Para usar outro cartão, escolha "Alterar cartão".`,
+      };
     if (result.firstChargeAt)
       return {
         status: "success",

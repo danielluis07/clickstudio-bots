@@ -335,7 +335,11 @@ the alerts matter most then. Each run:
    [health](whatsapp-setup.md#channel-health), with the Tenant and the state
    as `operation`. For `credential_rejected` and `removed`, ask the owner to
    reconnect; for `banned` and `restricted`, the owner appeals to Meta.
-4. Enforces billing (`enforce-billing`): first re-checks with Mercado Pago
+4. Looks at Mercado Pago (`settle-subscription-attempts`), with billing on or
+   off, for what up to 20 Subscription attempts that never got an answer
+   created, and adopts or cancels it. It stops at the first failed call. See
+   [Subscription attempts](billing.md#subscription-attempts).
+   Then enforces billing (`enforce-billing`): first re-checks with Mercado Pago
    up to 100 active Subscriptions whose charge is due or that have a Grace
    period, so a lost webhook doesn't leave a status wrong. It stops at the
    first failed call. Then Suspends every Tenant
