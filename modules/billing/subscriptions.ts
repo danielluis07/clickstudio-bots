@@ -19,6 +19,7 @@ import { forbidden, isOwner, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
 import { annotateError, logError, type Diagnostics } from "@/platform/diagnostics";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
+import { createUnlimitedBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
 import { readSuspensionCause } from "@/modules/billing/suspension";
 import type {
@@ -91,7 +92,8 @@ export const createSubscriptions = ({
   db,
   clock,
   enabled,
-  config,
+  config: given,
+  budget: sweepBudget,
   diagnostics,
   onRefusedCharge,
 }: {
@@ -99,11 +101,27 @@ export const createSubscriptions = ({
   clock: Clock;
   enabled: boolean;
   config: SubscriptionsConfig | null;
+  // The sweep run's time for Mercado Pago. Without one, there is no limit.
+  budget?: SweepBudget;
   diagnostics?: Diagnostics;
   // Told of the Tenant after a refused payment's notification is
   // applied, card checks and repeated notifications included. Must not throw.
   onRefusedCharge: (tenantId: string) => Promise<void>;
 }) => {
+  const budget = sweepBudget ?? createUnlimitedBudget(clock);
+  const config =
+    given && sweepBudget ? { ...given, gateway: sweepBudget.limit(given.gateway) } : given;
+
+  // When the sweep last re-read a Subscription, which orders the next run.
+  const setReconciledAt = (
+    { mercadoPagoId }: { mercadoPagoId: string },
+    reconciledAt: Date | null,
+  ) =>
+    db
+      .update(subscription)
+      .set({ reconciledAt })
+      .where(eq(subscription.mercadoPagoId, mercadoPagoId));
+
   // An expected failure: it says why to whoever helps the owner, and alerts
   // nobody.
   const logRefusal = (
@@ -337,6 +355,7 @@ export const createSubscriptions = ({
     db,
     clock,
     config,
+    budget,
     diagnostics,
     ourSubscription,
     applySubscription,
@@ -626,27 +645,29 @@ export const createSubscriptions = ({
     // in case the Tenant is reactivated. Run by the cancel command right away
     // and by every sweep, with billing on or off, so one Mercado Pago failed
     // to cancel is retried, not dropped. Like `reconcile`, the first failure
-    // ends the run and is rethrown, and the ones tried longest ago go first.
+    // ends the run and is rethrown, what the budget has no time for waits for
+    // the next run, and the ones tried longest ago go first.
     // Returns how many it cancelled.
     async cancelForCanceledTenants() {
       if (!config) return 0;
       // Before they are read: one subscribed again since is left alone.
       const askedAt = clock.now();
       const due = await db
-        .select({ tenantId: subscription.tenantId, mercadoPagoId: subscription.mercadoPagoId })
+        .select({
+          tenantId: subscription.tenantId,
+          mercadoPagoId: subscription.mercadoPagoId,
+          reconciledAt: subscription.reconciledAt,
+        })
         .from(subscription)
         .innerJoin(organization, eq(organization.id, subscription.tenantId))
         .where(and(isNotNull(organization.canceledAt), ne(subscription.status, cancelledStatus)))
         .orderBy(sql`${subscription.reconciledAt} asc nulls first`, asc(subscription.id))
         .limit(reconcileBatch);
-      for (const { tenantId, mercadoPagoId } of due) {
-        await db
-          .update(subscription)
-          .set({ reconciledAt: clock.now() })
-          .where(eq(subscription.mercadoPagoId, mercadoPagoId));
-        await cancelKeepingPaidPeriod(tenantId, askedAt);
-      }
-      return due.length;
+      return budget.each("cancel-canceled-tenant-subscriptions", due, {
+        stamp: (row) => setReconciledAt(row, clock.now()),
+        work: ({ tenantId }) => cancelKeepingPaidPeriod(tenantId, askedAt),
+        putBack: (row) => setReconciledAt(row, row.reconciledAt),
+      });
     },
 
     // A verified Mercado Pago notification. The body is only a signal: the
@@ -687,7 +708,8 @@ export const createSubscriptions = ({
     // longest ago first. The first failure ends the run and is rethrown:
     // Mercado Pago is likely down, and waiting out each call's timeout would
     // use up the sweep's time limit. The failed one goes to the back, so it
-    // doesn't block the others next run.
+    // doesn't block the others next run. What the budget has no time for waits
+    // for the next run, and fails nothing.
     async reconcile() {
       if (!config) return;
       const { gateway } = config;
@@ -696,6 +718,7 @@ export const createSubscriptions = ({
           tenantId: subscription.tenantId,
           mercadoPagoId: subscription.mercadoPagoId,
           amountCents: subscription.amountCents,
+          reconciledAt: subscription.reconciledAt,
         })
         .from(subscription)
         .where(
@@ -706,16 +729,16 @@ export const createSubscriptions = ({
         )
         .orderBy(sql`${subscription.reconciledAt} asc nulls first`, asc(subscription.id))
         .limit(reconcileBatch);
-      for (const row of due) {
-        await db
-          .update(subscription)
-          .set({ reconciledAt: clock.now() })
-          .where(eq(subscription.mercadoPagoId, row.mercadoPagoId));
-        await applySubscription(await gateway.fetchSubscription(row.mercadoPagoId));
-        const latest = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
-        if (latest?.paymentId)
-          await applyPayment(row, await gateway.fetchPayment(latest.paymentId));
-      }
+      await budget.each("enforce-billing", due, {
+        stamp: (row) => setReconciledAt(row, clock.now()),
+        work: async (row) => {
+          await applySubscription(await gateway.fetchSubscription(row.mercadoPagoId));
+          const latest = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
+          if (latest?.paymentId)
+            await applyPayment(row, await gateway.fetchPayment(latest.paymentId));
+        },
+        putBack: (row) => setReconciledAt(row, row.reconciledAt),
+      });
     },
   };
 };

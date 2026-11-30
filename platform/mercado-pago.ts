@@ -191,11 +191,13 @@ export const createMercadoPagoGateway = ({
     return response.json() as Promise<unknown>;
   };
 
-  // Every result of a search, page by page.
+  // Every result of a search, page by page. `beforeRequest` is called before
+  // each, and may throw to stop.
   const everyPage = async <T>(
     path: string,
     filter: Record<string, string>,
     schema: z.ZodType<{ paging: { total: number }; results: T[] }>,
+    beforeRequest?: () => void,
   ) => {
     const results: T[] = [];
     while (true) {
@@ -204,6 +206,7 @@ export const createMercadoPagoGateway = ({
         offset: String(results.length),
         limit: String(searchPageSize),
       });
+      beforeRequest?.();
       const page = schema.parse(await call("GET", `${path}?${query}`));
       results.push(...page.results);
       if (!page.results.length || results.length >= page.paging.total) return results;
@@ -266,9 +269,17 @@ export const createMercadoPagoGateway = ({
     // `GET /preapproval/search` has no filter by external reference, so all of
     // the payer's are read and matched here, and if none matches all of the
     // account's, since Mercado Pago may hold another email for the payer.
-    async searchSubscriptions(by: { payerEmail: string; externalReference: string }) {
+    async searchSubscriptions(
+      by: { payerEmail: string; externalReference: string },
+      beforeRequest?: () => void,
+    ) {
       const matching = async (filter: { payer_email?: string }) => {
-        const found = await everyPage("/preapproval/search", filter, preapprovalSearchSchema);
+        const found = await everyPage(
+          "/preapproval/search",
+          filter,
+          preapprovalSearchSchema,
+          beforeRequest,
+        );
         const ours = found.filter((each) => each.external_reference === by.externalReference);
         return ours.map(({ id }) => id);
       };
@@ -330,16 +341,19 @@ export const createMercadoPagoGateway = ({
     // page, the last page is read instead (`offset`/`limit`, as Mercado
     // Pago's other searches take them), assuming the oldest come first.
     // Confirm the order against a real Subscription with many charges.
-    async fetchLatestAuthorizedPayment(subscriptionId: string) {
+    async fetchLatestAuthorizedPayment(subscriptionId: string, beforeRequest?: () => void) {
       const path = `/authorized_payments/search?${new URLSearchParams({
         preapproval_id: resourceId(subscriptionId),
       })}`;
+      beforeRequest?.();
       let page = authorizedPaymentSearchSchema.parse(await call("GET", path));
       const { total, limit } = page.paging;
-      if (total > page.results.length && limit > 0)
+      if (total > page.results.length && limit > 0) {
+        beforeRequest?.();
         page = authorizedPaymentSearchSchema.parse(
           await call("GET", `${path}&offset=${Math.max(0, total - limit)}&limit=${limit}`),
         );
+      }
       const [latest] = page.results.toSorted(
         (a, b) => Date.parse(b.date_created) - Date.parse(a.date_created),
       );
@@ -352,11 +366,12 @@ export const createMercadoPagoGateway = ({
     },
 
     // Every page, since the search documents no sort.
-    async fetchPaymentIds(subscriptionId: string) {
+    async fetchPaymentIds(subscriptionId: string, beforeRequest?: () => void) {
       const charges = await everyPage(
         "/authorized_payments/search",
         { preapproval_id: resourceId(subscriptionId) },
         authorizedPaymentSearchSchema,
+        beforeRequest,
       );
       return charges
         .toSorted((a, b) => Date.parse(a.date_created) - Date.parse(b.date_created))

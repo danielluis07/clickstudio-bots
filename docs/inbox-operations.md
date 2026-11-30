@@ -31,7 +31,7 @@ then answer what the caller expects. Two kinds of failure are told apart:
 | Failure | Where it goes |
 | --- | --- |
 | Unexpected: the WhatsApp webhook cannot store a delivery, a Bot job or the inbox failure callback throws, a sweep or daily task fails, a tRPC procedure fails with an internal error, a page, Server Action, route handler or the proxy throws and nothing catches it (`request_failed`), the dead letter | Structured log **and** Sentry |
-| Condition: a message or app echo could not be read (see [unreadable events](#unreadable-events)), the inbox queue is not draining, a Tenant's **Bot indisponível** Handoffs jump (see [the sweep](#the-sweep)), or the sweep stopped running (see [the watchdog](#the-watchdog)) | Structured log **and** Sentry, grouped into one issue per kind and Tenant |
+| Condition: a message or app echo could not be read (see [unreadable events](#unreadable-events)), the inbox queue is not draining, a Tenant's **Bot indisponível** Handoffs jump (see [the sweep](#the-sweep)), the sweep keeps running out of time for Mercado Pago (see [Billing](billing.md#the-sweeps-time-for-mercado-pago)), or the sweep stopped running (see [the watchdog](#the-watchdog)) | Structured log **and** Sentry, grouped into one issue per kind and Tenant |
 | Expected: a Meta call fails (4xx, 5xx, timeout), the Model fails and the turn hands off, an inbox job attempt fails (retries end in the dead letter), an invitation e-mail or realtime ping fails, the queue refuses an enqueue | Structured log only |
 
 Successful message processing and dashboard requests make no Sentry network
@@ -352,6 +352,13 @@ the alerts matter most then. Each run:
    cancels at Mercado Pago up to 100 Subscriptions of canceled Tenants that
    aren't cancelled yet, so one the cancel command couldn't cancel is
    retried. It stops at the first failed call.
+   These three share 15 seconds for Mercado Pago, plus at most the 10-second
+   timeout of the last call, so the tasks below always run. What doesn't fit
+   waits for the next run, and is first in it unless it took the whole 15
+   seconds. `check-billing-budget` then logs
+   `billing_sweep_out_of_time` if they ran out, and reports it if the previous
+   run did too or one of them reached none of its work. See
+   [the budget](billing.md#the-sweeps-time-for-mercado-pago).
 5. Re-enqueues up to 100 inbox events still `pending` five minutes after they
    were received, oldest first. An event whose job already failed waits until
    35 minutes after its last failure or replay, so QStash's own retries come

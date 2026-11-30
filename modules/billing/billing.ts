@@ -1,16 +1,17 @@
-import { and, asc, eq, isNotNull, isNull, lte, not } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, not, sql } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { organization } from "@/db/schema";
+import { billingSweep, organization } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, recordAdminActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
-import type { Diagnostics } from "@/platform/diagnostics";
+import { reportDiagnostic, writeDiagnostic, type Diagnostics } from "@/platform/diagnostics";
 import {
   createSubscriptions,
   hasActiveSubscription,
   paysForPlan,
   type SubscriptionsConfig,
 } from "@/modules/billing/subscriptions";
+import { budgetedTasks, createSweepBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
 import { readSuspensionCause } from "@/modules/billing/suspension";
 import { createWarnings, type WarningsConfig } from "@/modules/billing/warnings";
 
@@ -47,18 +48,55 @@ export const createBilling = ({
     enabled,
     config: warnings,
   });
-  const { reconcile, ...subscriptionActions } = createSubscriptions({
-    db,
-    clock,
-    enabled,
-    config: subscriptions,
-    diagnostics,
-    onRefusedCharge: sendChargeFailed,
-  });
+  const subscriptionsWithin = (budget?: SweepBudget) =>
+    createSubscriptions({
+      db,
+      clock,
+      enabled,
+      config: subscriptions,
+      budget,
+      diagnostics,
+      onRefusedCharge: sendChargeFailed,
+    });
+  const { reconcile, ...subscriptionActions } = subscriptionsWithin();
 
   return {
     ...subscriptionActions,
     sendWarnings,
+
+    // One sweep run's time for Mercado Pago, which the run passes to each of
+    // its billing tasks and then to `checkSweepBudget`.
+    startSweepBudget: () =>
+      createSweepBudget(clock, {
+        async loadFirstTask() {
+          const [last] = await db.select({ firstTask: billingSweep.firstTask }).from(billingSweep);
+          return budgetedTasks.find((task) => task === last?.firstTask) ?? null;
+        },
+      }),
+
+    settleAttempts: (budget?: SweepBudget) => subscriptionsWithin(budget).settleAttempts(),
+    cancelForCanceledTenants: (budget?: SweepBudget) =>
+      subscriptionsWithin(budget).cancelForCanceledTenants(),
+
+    // Logs each task the run's budget ran out for. It is reported instead when
+    // the previous run's ran out too, or when a task reached none of its work.
+    // The first task that got nothing done starts the next run.
+    async checkSweepBudget({ leftOut }: SweepBudget) {
+      const ranOut = leftOut.length > 0;
+      const firstTask = leftOut.find(({ served }) => !served)?.task ?? null;
+      const spentRuns = ranOut ? sql`${billingSweep.spentRuns} + 1` : 0;
+      const [run] = await db
+        .insert(billingSweep)
+        .values({ spentRuns: ranOut ? 1 : 0, firstTask })
+        .onConflictDoUpdate({ target: billingSweep.id, set: { spentRuns, firstTask } })
+        .returning({ spentRuns: billingSweep.spentRuns });
+      const report = run.spentRuns > 1 || leftOut.some(({ reached }) => !reached);
+      for (const { task } of leftOut) {
+        const entry = { kind: "billing_sweep_out_of_time" as const, operation: task };
+        if (report) await reportDiagnostic(diagnostics, entry);
+        else (diagnostics?.log ?? writeDiagnostic)(entry);
+      }
+    },
 
     // A new Tenant's Trial end: 30 days from its creation while billing is
     // on, none while it is off (the launch action sets it later).
@@ -84,8 +122,9 @@ export const createBilling = ({
     // Suspends nobody and lifts any suspension left from when it was on.
     // First it reconciles Subscriptions with Mercado Pago, so a lost
     // notification doesn't Suspend a paying Tenant. With Mercado Pago down
-    // it still Suspends from what is stored, then reports the failure.
-    async sweep() {
+    // it still Suspends from what is stored, then reports the failure. Out of
+    // the budget's time it Suspends from what is stored too, and nothing failed.
+    async sweep(budget?: SweepBudget) {
       if (!enabled) {
         await db
           .update(organization)
@@ -93,7 +132,9 @@ export const createBilling = ({
           .where(isNotNull(organization.suspendedAt));
         return 0;
       }
-      const reconcileFailure = await reconcile().then(
+      const reconcileFailure = await (
+        budget ? subscriptionsWithin(budget).reconcile() : reconcile()
+      ).then(
         () => null,
         (error: unknown) => ({ error }),
       );

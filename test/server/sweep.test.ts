@@ -26,7 +26,7 @@ const post = (route: ReturnType<typeof createSweepRoute>, signature?: string, bo
 
 test("the sweep refuses unauthenticated calls without running a task", async () => {
   let runs = 0;
-  const tasks = [{ name: "count", run: async () => runs++ }];
+  const tasks = () => [{ name: "count", run: async () => runs++ }];
   const route = createSweepRoute({ config: { verifier, url }, tasks });
 
   expect((await post(route)).status).toBe(401);
@@ -50,7 +50,7 @@ test("a signed sweep runs every task, and one failure does not stop the others",
   const route = createSweepRoute({
     config: { verifier, url },
     diagnostics,
-    tasks: [
+    tasks: () => [
       {
         name: "first",
         run: async () => {
@@ -87,7 +87,7 @@ test("a signed sweep runs every task, and one failure does not stop the others",
 test("a sweep whose tasks all succeed answers 200", async () => {
   const route = createSweepRoute({
     config: { verifier, url },
-    tasks: [{ name: "only", run: async () => {} }],
+    tasks: () => [{ name: "only", run: async () => {} }],
   });
   const response = await post(route, signQStashRequest({ url, body: "" }));
   expect(response.status).toBe(200);
@@ -117,7 +117,7 @@ test("the daily watchdog alerts when no sweep finished within three intervals", 
   // A signed sweep whose last task records the run.
   const sweep = createSweepRoute({
     config: { verifier, url },
-    tasks: [{ name: "record-sweep-run", run: () => recordSweepRun({ db, clock }) }],
+    tasks: () => [{ name: "record-sweep-run", run: () => recordSweepRun({ db, clock }) }],
   });
 
   // No sweep has ever run: the schedule was never created.
