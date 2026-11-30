@@ -15,11 +15,16 @@ export type SeenContact = ContactAddresses & {
   seenAt: Date;
   // When the platform got the event; the event's own time if it does not say.
   receivedAt?: Date;
+  // Told of the Conversations that became read-only, to refresh them once the
+  // transaction has committed.
+  onClosed?: (conversationIds: string[]) => void;
 };
 
 type Resolved = { holder: AddressHolder; current: boolean };
 
-// The Contact an event is about. The phone wins. Without a Contact for it, the
+// The Contact an event is about. The phone wins, but a number can pass to
+// someone else: an event from before its last owner gave it up is that owner's,
+// unless the BSUID says it is the new one's. Without a Contact for it, the
 // BSUID's counts only while that Contact has no phone: another phone with the
 // same BSUID is another Contact. An event from before an address changed hands
 // still reaches the Contact that had it.
@@ -36,7 +41,10 @@ export const resolveHolder = (
     return holder ? { holder, current: false } : null;
   };
   if (phone) {
-    const found = current(holders.find((holder) => holder.phone === phone)) ?? past(phone);
+    const byPhone = current(holders.find((holder) => holder.phone === phone));
+    const before = past(phone);
+    const namesCurrent = byPhone && bsuid && byPhone.holder.bsuid === bsuid;
+    const found = namesCurrent ? byPhone : (before ?? byPhone);
     if (found) return found;
   }
   if (!bsuid) return null;
@@ -81,10 +89,12 @@ const closeConversations = async (
     )
     .orderBy(asc(conversation.id))
     .for("update");
-  await tx
+  const closed = await tx
     .update(conversation)
     .set({ waiting: false, resumeOnContactMessage: false })
-    .where(and(eq(conversation.tenantId, tenantId), eq(conversation.contactId, contactId)));
+    .where(and(eq(conversation.tenantId, tenantId), eq(conversation.contactId, contactId)))
+    .returning({ id: conversation.id });
+  return closed.map(({ id }) => id);
 };
 
 // Finds the Contact an event is about, creating it if `create`, and stores
@@ -113,11 +123,12 @@ export const claimContact = async (
     resolved = { holder: { id: created.id, ...own, bsuidSeenAt: null }, current: true };
   }
   const { holder, current } = resolved;
-  const changes: Partial<typeof contact.$inferInsert> = profileName ? { profileName } : {};
   const newer = (other: AddressHolder) => !other.bsuidSeenAt || other.bsuidSeenAt <= seenAt;
   const other = found.holders.find((row) => row.bsuid === bsuid && row.id !== holder.id);
   // An event that reached it by an address it gave up tells nothing new.
   const stores = bsuid && current && newer(holder) && (!other || newer(other));
+  const changes: Partial<typeof contact.$inferInsert> = {};
+  if (profileName && current && (!bsuid || newer(holder))) changes.profileName = profileName;
   if (stores) {
     if (other) {
       await tx.update(contact).set({ bsuid: null }).where(eq(contact.id, other.id));
@@ -134,6 +145,7 @@ export const claimContact = async (
   }
   if (Object.keys(changes).length)
     await tx.update(contact).set(changes).where(eq(contact.id, holder.id));
-  if (stores && other && !other.phone) await closeConversations(tx, tenantId, other.id, holder.id);
+  if (stores && other && !other.phone)
+    seen.onClosed?.(await closeConversations(tx, tenantId, other.id, holder.id));
   return holder.id;
 };

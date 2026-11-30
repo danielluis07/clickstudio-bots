@@ -15,6 +15,7 @@ export type MessageChange = {
   direction: "inbound" | "outbound";
   changedAt: Date;
   receivedAt?: Date;
+  onClosed?: (conversationIds: string[]) => void;
 } & ({ kind: "edit"; text: string } | { kind: "revoke" });
 
 // Keeps the change under the Channel's Tenant. It only alters how the original
@@ -29,10 +30,11 @@ export const recordMessageChange = (db: Database, route: ChannelRoute, change: M
       bsuid: change.bsuid,
       username: change.username,
       receivedAt: change.receivedAt,
+      onClosed: change.onClosed,
       events: [change],
       occurredAt: (event) => event.changedAt,
     },
-    async ({ tx, addressHash }) => {
+    async ({ tx, addressHash, bsuidHash }) => {
       await tx
         .insert(messageChange)
         .values({
@@ -40,6 +42,7 @@ export const recordMessageChange = (db: Database, route: ChannelRoute, change: M
           wamid: change.wamid,
           originalWamid: change.originalWamid,
           contactAddressHash: addressHash,
+          contactBsuidHash: bsuidHash,
           direction: change.direction,
           kind: change.kind,
           text: change.kind === "edit" ? change.text : null,

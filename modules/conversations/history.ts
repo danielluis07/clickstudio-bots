@@ -12,6 +12,7 @@ export type ImportedHistory = {
   bsuid?: string | null;
   username?: string | null;
   receivedAt?: Date;
+  onClosed?: (conversationIds: string[]) => void;
   messages: {
     wamid: string;
     direction: "inbound" | "outbound";
@@ -39,6 +40,7 @@ export const recordImportedHistory = (
       bsuid: history.bsuid,
       username: history.username,
       receivedAt: history.receivedAt,
+      onClosed: history.onClosed,
       events: history.messages,
       occurredAt: (event) => event.sentAt,
     },

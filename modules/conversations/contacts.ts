@@ -54,6 +54,7 @@ export type AppContact = {
   name: string | null;
   changedAt: Date;
   receivedAt?: Date;
+  onClosed?: (conversationIds: string[]) => void;
 };
 
 // Keeps the app's name, or its removal, on the Contact with this phone or BSUID
@@ -70,6 +71,7 @@ export const recordAppContact = (db: Database, route: ChannelRoute, change: AppC
       bsuid: change.bsuid,
       username: change.username,
       receivedAt: change.receivedAt,
+      onClosed: change.onClosed,
       events: [change],
       occurredAt: (event) => event.changedAt,
     },

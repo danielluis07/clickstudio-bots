@@ -23,6 +23,7 @@ export type MessageEcho = Pick<InboundMessage, "type" | "text"> & {
   username?: string | null;
   sentAt: Date;
   receivedAt?: Date;
+  onClosed?: (conversationIds: string[]) => void;
 };
 
 // What an echo was: a Member's reply from the app, or the echo of a message
@@ -149,6 +150,7 @@ export const recordMessageEcho = (db: Database, route: ChannelRoute, echo: Messa
         bsuid: echo.bsuid,
         username: echo.username,
         receivedAt: echo.receivedAt,
+        onClosed: echo.onClosed,
         events: [echo],
         occurredAt: (event) => event.sentAt,
       },

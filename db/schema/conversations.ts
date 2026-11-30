@@ -320,6 +320,8 @@ export const messageChange = pgTable(
     originalWamid: text("original_wamid").notNull(),
     // Locates an edit for erasure even if its original message has not arrived.
     contactAddressHash: text("contact_address_hash").notNull(),
+    // The BSUID's, beside the phone's above: the Contact may keep only one.
+    contactBsuidHash: text("contact_bsuid_hash"),
     // The direction of the changed message: the Contact changes only their own
     // messages, and the Tenant only its own.
     direction: text("direction", { enum: ["inbound", "outbound"] }).notNull(),
@@ -333,6 +335,7 @@ export const messageChange = pgTable(
     uniqueIndex("message_change_tenant_id_kind_wamid_unique").on(t.tenantId, t.kind, t.wamid),
     index("message_change_tenant_id_original_wamid_idx").on(t.tenantId, t.originalWamid),
     index("message_change_tenant_id_contact_address_hash_idx").on(t.tenantId, t.contactAddressHash),
+    index("message_change_tenant_id_contact_bsuid_hash_idx").on(t.tenantId, t.contactBsuidHash),
   ],
 );
 

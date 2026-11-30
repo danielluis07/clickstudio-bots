@@ -2,11 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { asc, eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import {
+  alert,
   channel,
   contact,
   contactDeletion,
   contactFormerAddress,
   conversation,
+  handoffEvent,
   inboxEvent,
   member,
   message,
@@ -35,6 +37,7 @@ import {
   metaDelivery,
   referencingChange,
   signMetaDelivery,
+  statusChange,
   systemMessageChange,
   textMessageChange,
 } from "@/test/support/meta-webhook";
@@ -559,5 +562,301 @@ describe("a Contact left with no address", () => {
       { phone: null, bsuid },
       { phone, bsuid: null },
     ]);
+  });
+});
+
+describe("events that arrive late, or about addresses that changed hands", () => {
+  const payloads = async () => JSON.stringify(await db.select().from(inboxEvent));
+  const textsOf = async (contactId: string) =>
+    (await repository().listMessages((await conversationOf(contactId)).id))!.messages.map(
+      (shown) => shown.text,
+    );
+
+  test("1: a late message from a number's previous owner is never the new owner's", async () => {
+    await deliver(textFrom(phone, bsuid, -10));
+    const late = await store(textFrom(phone, bsuid, -6, { body: "segredo" }));
+    await deliver(changedNumber(-5));
+    const { id } = await onlyContact();
+    clock.advance(60 * 60_000);
+    await deliver(textFrom(phone, "BR.3003", 0, { body: "outra pessoa" }));
+    await late();
+    expect(await textsOf(id)).toContain("segredo");
+    expect(await textsOf((await contactWith("BR.3003")).id)).toEqual(["outra pessoa"]);
+  });
+
+  test("1b: nor one without a BSUID, while the new owner has none", async () => {
+    await deliver(textFrom(phone, bsuid, -10));
+    const late = await store(textFrom(phone, bsuid, -6, { body: "segredo" }));
+    await deliver(changedNumber(-5));
+    clock.advance(60 * 60_000);
+    await deliver(textFrom(phone, undefined, 0, { body: "outra pessoa" }));
+    await late();
+    const next = await contactWith(phone);
+    expect(next.bsuid).toBeNull();
+    expect(await textsOf(next.id)).toEqual(["outra pessoa"]);
+  });
+
+  test("1c: the new owner's own event reaches them, whatever its time", async () => {
+    await deliver(textFrom(phone, bsuid, -10), changedNumber(-5));
+    clock.advance(60 * 60_000);
+    await deliver(textFrom(phone, "BR.3003", 0));
+    await deliver(textFrom(phone, "BR.3003", -70, { body: "dele mesmo" }));
+    expect(await textsOf((await contactWith("BR.3003")).id)).toContain("dele mesmo");
+  });
+
+  test("2: deletion erases a message from before the change that arrived after it", async () => {
+    await deliver(textFrom(phone, bsuid, -10), changedNumber(-5));
+    clock.advance(10 * 60_000);
+    await deliver(textFrom(phone, bsuid, -16, { body: "segredo atrasado" }));
+    await deliver(
+      historyChange({
+        phoneNumberId,
+        threads: [
+          {
+            id: phone,
+            bsuid,
+            messages: [{ wamid: wamid(), from: phone, timestamp: at(-18), body: "segredo antigo" }],
+          },
+        ],
+      }),
+    );
+    const { id } = await onlyContact();
+    expect(await textsOf(id)).toContain("segredo atrasado");
+    clock.advance(60_000);
+    await remove(id);
+    expect(await payloads()).not.toContain("segredo");
+  });
+
+  test("3: deletion erases an edit filed under a phone the Contact never stored", async () => {
+    const edit = (minutes: number) =>
+      referencingChange({
+        phoneNumberId,
+        wamid: wamid(),
+        originalWamid: "wamid.never",
+        type: "edit",
+        phone,
+        bsuid,
+        timestamp: at(minutes),
+      });
+    await deliver(textFrom(null, bsuid, -5), edit(-9));
+    expect(await db.select().from(messageChange)).toHaveLength(1);
+    await remove((await onlyContact()).id);
+    expect(await db.select().from(messageChange)).toEqual([]);
+  });
+
+  test("3b: also one from before there was a Contact", async () => {
+    await deliver(
+      referencingChange({
+        phoneNumberId,
+        wamid: wamid(),
+        originalWamid: "wamid.never",
+        type: "edit",
+        phone,
+        bsuid,
+        timestamp: at(-9),
+      }),
+      textFrom(null, bsuid, -5),
+    );
+    await remove((await onlyContact()).id);
+    expect(await db.select().from(messageChange)).toEqual([]);
+  });
+
+  const orphanWithBotReply = async () => {
+    await deliver(textFrom(phone, undefined, -10), textFrom(null, bsuid, -9));
+    const left = await contactWith(bsuid);
+    const { id: conversationId } = await conversationOf(left.id);
+    await db.insert(message).values({
+      tenantId: "tenant",
+      conversationId,
+      wamid: "wamid.bot",
+      direction: "outbound",
+      origin: "bot",
+      status: "sent",
+      type: "text",
+      text: "R$ 80.",
+      sentAt: clock.now(),
+    });
+    await deliver(textFrom(phone, bsuid, -8));
+    return { left, conversationId };
+  };
+
+  test("4: a failed status does not put a read-only Conversation on the waiting list", async () => {
+    const { left } = await orphanWithBotReply();
+    await deliver(
+      statusChange({ phoneNumberId, wamid: "wamid.bot", status: "failed", timestamp: at(-7) }),
+    );
+    expect(await conversationOf(left.id)).toMatchObject({ waiting: false });
+  });
+
+  test("5: deleting a Contact left with no address keeps the other's queued messages", async () => {
+    await deliver(textFrom(phone, undefined, -10), textFrom(null, bsuid, -9));
+    const left = await contactWith(bsuid);
+    const second = await store(textFrom(phone, bsuid, -7, { body: "na fila" }));
+    await deliver(textFrom(phone, bsuid, -8));
+    clock.advance(60_000);
+    await remove(left.id);
+    await second();
+    expect(await textsOf((await contactWith(phone)).id)).toContain("na fila");
+    // Sent before the move, delivered after the deletion.
+    await deliver(textFrom(phone, bsuid, -9.5, { body: "atrasada" }));
+    expect(await textsOf((await contactWith(phone)).id)).toContain("atrasada");
+  });
+
+  test("5b: and the edits the other sent before the move", async () => {
+    await deliver(textFrom(phone, undefined, -10), textFrom(null, bsuid, -9));
+    const left = await contactWith(bsuid);
+    await deliver(textFrom(phone, bsuid, -8));
+    await deliver(
+      referencingChange({
+        phoneNumberId,
+        wamid: wamid(),
+        originalWamid: "wamid.never",
+        type: "edit",
+        phone,
+        bsuid,
+        timestamp: at(-8),
+      }),
+    );
+    clock.advance(60_000);
+    await remove(left.id);
+    expect(await db.select().from(messageChange)).toHaveLength(1);
+  });
+
+  test("6: imported messages that name a sender are told apart without a thread id", async () => {
+    await deliver(
+      historyChange({
+        phoneNumberId,
+        threads: [
+          {
+            id: null,
+            bsuid,
+            messages: [
+              { wamid: wamid(), from: phone, timestamp: at(-9), body: "Oi" },
+              { wamid: wamid(), from: "5511999990000", timestamp: at(-8), body: "Olá!" },
+            ],
+          },
+        ],
+      }),
+    );
+    const { id } = await onlyContact();
+    const { messages } = (await repository().listMessages((await conversationOf(id)).id))!;
+    expect(messages.map(({ direction }) => direction)).toEqual(["inbound", "outbound"]);
+  });
+
+  test("7: the inbox hears of a Conversation that became read-only", async () => {
+    await deliver(textFrom(phone, undefined, -10), textFrom(null, bsuid, -9));
+    const left = await contactWith(bsuid);
+    const { id } = await conversationOf(left.id);
+    notifier.pings.length = 0;
+    await deliver(textFrom(phone, bsuid, -8));
+    expect(JSON.stringify(notifier.pings)).toContain(id);
+  });
+
+  test("8: a late message does not bring an old profile name back", async () => {
+    await deliver(textFrom(phone, bsuid, -10, { name: "Ana Antiga" }));
+    const late = await store(textFrom(phone, bsuid, -6, { name: "Ana Antiga" }));
+    await deliver(changedNumber(-5), textFrom(null, newBsuid, -4, { name: "Ana Nova" }));
+    await late();
+    expect(await onlyContact()).toMatchObject({ profileName: "Ana Nova" });
+  });
+
+  test("9: an unreadable username keeps the stored one", async () => {
+    await deliver(
+      textFrom(null, bsuid, 0, { username: "maria" }),
+      textFrom(null, bsuid, 1, { username: "@ maria" }),
+    );
+    expect(await onlyContact()).toMatchObject({ username: "maria" });
+  });
+
+  test("10: a delivery status gives a Contact known by BSUID their phone", async () => {
+    await deliver(textFrom(null, bsuid, 0));
+    await deliver(
+      statusChange({
+        phoneNumberId,
+        wamid: "wamid.x",
+        status: "delivered",
+        recipient: phone,
+        bsuid,
+        timestamp: at(1),
+      }),
+    );
+    expect(await contacts()).toEqual([{ phone, bsuid }]);
+  });
+
+  test("2b: nor does one that arrived later and names only the phone, or only the BSUID", async () => {
+    await deliver(textFrom(phone, bsuid, -10), changedNumber(-5));
+    const { id } = await onlyContact();
+    clock.advance(10 * 60_000);
+    await deliver(
+      textFrom(phone, undefined, -16, { body: "segredo um" }),
+      textFrom(null, bsuid, -16, { body: "segredo dois" }),
+    );
+    expect(await textsOf(id)).toEqual(expect.arrayContaining(["segredo um", "segredo dois"]));
+    clock.advance(60_000);
+    await remove(id);
+    expect(await payloads()).not.toContain("segredo");
+  });
+
+  test("2c: but the number's next owner keeps theirs, whether or not they name a BSUID", async () => {
+    await deliver(textFrom(phone, bsuid, -10), changedNumber(-5));
+    const { id } = await onlyContact();
+    clock.advance(60 * 60_000);
+    await deliver(
+      textFrom(phone, "BR.3003", 0, { body: "de agora" }),
+      textFrom(phone, "BR.3003", -70, { body: "de antes" }),
+      textFrom(phone, undefined, 1, { body: "sem identificador" }),
+    );
+    clock.advance(60_000 * 5);
+    await remove(id);
+    const left = await payloads();
+    for (const body of ["de agora", "de antes", "sem identificador"]) expect(left).toContain(body);
+  });
+
+  test("3c: deletion erases an edit under a BSUID given up, beside a phone never stored", async () => {
+    await deliver(
+      textFrom(null, bsuid, -5),
+      referencingChange({
+        phoneNumberId,
+        wamid: wamid(),
+        originalWamid: "wamid.never",
+        type: "edit",
+        phone,
+        bsuid,
+        timestamp: at(-9),
+      }),
+      changedNumber(-1),
+    );
+    expect(await contacts()).toEqual([{ phone: null, bsuid: newBsuid }]);
+    await remove((await onlyContact()).id);
+    expect(await db.select().from(messageChange)).toEqual([]);
+  });
+
+  test("8b: nor does an older message by the same addresses", async () => {
+    await deliver(
+      textFrom(phone, bsuid, 5, { name: "Ana Nova" }),
+      textFrom(phone, bsuid, 1, { name: "Ana Antiga" }),
+    );
+    expect(await onlyContact()).toMatchObject({ profileName: "Ana Nova" });
+  });
+
+  test("8c: a message without a BSUID still brings the name", async () => {
+    await deliver(
+      textFrom(phone, undefined, 0, { name: "Ana" }),
+      textFrom(phone, undefined, 1, { name: "Ana Souza" }),
+    );
+    expect(await onlyContact()).toMatchObject({ profileName: "Ana Souza" });
+  });
+
+  test("4b: a Bot reply that failed there raises no Alert and records no Handoff", async () => {
+    const { conversationId } = await orphanWithBotReply();
+    await db.delete(handoffEvent);
+    await db.delete(alert);
+    await deliver(
+      statusChange({ phoneNumberId, wamid: "wamid.bot", status: "failed", timestamp: at(-7) }),
+    );
+    expect(await db.select().from(alert)).toEqual([]);
+    expect(await db.select().from(handoffEvent)).toEqual([]);
+    const [shown] = (await db.select().from(message)).filter((row) => row.wamid === "wamid.bot");
+    expect(shown).toMatchObject({ conversationId, status: "failed" });
   });
 });

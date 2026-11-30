@@ -100,6 +100,7 @@ export const createWebhookInbox = ({
     payload: unknown,
     receivedAt: Date,
     alerts: AlertPing[],
+    onClosed: (conversationIds: string[]) => void,
   ): Promise<
     | {
         conversationId?: string | null;
@@ -111,7 +112,12 @@ export const createWebhookInbox = ({
     const inbound = readInboundMessage(payload);
     if (inbound)
       return {
-        conversationId: await recordInboundMessage(db, route, { ...inbound, receivedAt }, alerts),
+        conversationId: await recordInboundMessage(
+          db,
+          route,
+          { ...inbound, receivedAt, onClosed },
+          alerts,
+        ),
       };
     const statusUpdate = readMessageStatus(payload);
     if (statusUpdate) {
@@ -119,7 +125,7 @@ export const createWebhookInbox = ({
       // status holds (docs/locking.md), and first, so a retry after it fails
       // still announces the Alerts the status raises.
       const recipient = readStatusRecipient(payload);
-      if (recipient) await recordContactBsuid(db, route, { ...recipient, receivedAt });
+      if (recipient) await recordContactBsuid(db, route, { ...recipient, receivedAt, onClosed });
       return {
         conversationId: await recordMessageStatus(
           db,
@@ -132,11 +138,15 @@ export const createWebhookInbox = ({
     const echo = readMessageEcho(payload);
     if (echo)
       return (
-        (await recordMessageEcho(db, route, { ...echo, receivedAt })) ?? { conversationId: null }
+        (await recordMessageEcho(db, route, { ...echo, receivedAt, onClosed })) ?? {
+          conversationId: null,
+        }
       );
     const change = readMessageChange(payload);
     if (change)
-      return { conversationId: await recordMessageChange(db, route, { ...change, receivedAt }) };
+      return {
+        conversationId: await recordMessageChange(db, route, { ...change, receivedAt, onClosed }),
+      };
     // Imported history is never a reason for a Bot turn or a Handoff.
     const history = readHistory(payload);
     if (history?.declined) {
@@ -145,11 +155,17 @@ export const createWebhookInbox = ({
     }
     if (history)
       return {
-        conversationId: await recordImportedHistory(db, route, { ...history.history, receivedAt }),
+        conversationId: await recordImportedHistory(db, route, {
+          ...history.history,
+          receivedAt,
+          onClosed,
+        }),
       };
     const appContact = readAppContact(payload);
     if (appContact)
-      return { contactId: await recordAppContact(db, route, { ...appContact, receivedAt }) };
+      return {
+        contactId: await recordAppContact(db, route, { ...appContact, receivedAt, onClosed }),
+      };
     const numberChange = readNumberChange(payload);
     if (numberChange) {
       const contactId = await recordNumberChange(db, route, { ...numberChange, receivedAt });
@@ -194,7 +210,13 @@ export const createWebhookInbox = ({
       tenantId = route?.tenantId;
       // The Alerts the event raised, announced once its write has committed.
       const alerts: AlertPing[] = [];
-      const recorded = route && (await recordEvent(route, event.payload, event.receivedAt, alerts));
+      // Conversations it made read-only, which an open tab must refetch.
+      const closed: string[] = [];
+      const recorded =
+        route &&
+        (await recordEvent(route, event.payload, event.receivedAt, alerts, (ids) =>
+          closed.push(...ids),
+        ));
       if (!recorded || recorded === "known_event") {
         const ignoredReason = recorded || (route ? "unsupported_event" : "unknown_channel");
         const settled = await repository.settle(inboxEventId, clock.now(), {
@@ -226,6 +248,8 @@ export const createWebhookInbox = ({
           ? { contactId: recorded.contactId }
           : null;
       if (ping) await notifyInbox(notifier, route!.tenantId, ping, diagnostics?.log);
+      for (const id of new Set(closed))
+        await notifyInbox(notifier, route!.tenantId, { conversationId: id }, diagnostics?.log);
       await notifyAlerts(notifier, route!.tenantId, alerts, diagnostics?.log);
       await repository.settle(inboxEventId, clock.now(), { status: "processed" });
       return { ok: true as const, status: "processed" as const };

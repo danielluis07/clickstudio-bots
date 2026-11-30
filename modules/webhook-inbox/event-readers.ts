@@ -28,11 +28,13 @@ const waIdSchema = z.string().regex(/^\d{1,20}$/);
 // Meta hides the phone it is all there is, and the event cannot be read.
 const bsuidSchema = z.string().regex(/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/);
 const optionalBsuidSchema = bsuidSchema.optional().catch(undefined);
+// Undefined when there is none, and null when there is one of another shape,
+// which tells nothing.
 const usernameSchema = z
   .string()
   .regex(/^[A-Za-z0-9._]{1,64}$/)
-  .optional()
-  .catch(undefined);
+  .nullish()
+  .catch(null);
 const recipientIdSchema = z
   .string()
   .regex(/^\+?\d{1,20}$/)
@@ -110,6 +112,11 @@ const readContent = (
   };
 };
 
+// What a message tells: Meta names the username of whoever has one, so none
+// means it is gone (null), and an unreadable one means nothing (undefined).
+const clearedUsername = (username: string | null | undefined) =>
+  username === undefined ? null : (username ?? undefined);
+
 // The Contact's live message.
 export const readInboundMessage = (payload: unknown): InboundMessage | null => {
   const parsed = inboundMessageEventSchema.safeParse(payload);
@@ -123,8 +130,7 @@ export const readInboundMessage = (payload: unknown): InboundMessage | null => {
     wamid: inbound.id,
     from: addresses.phone,
     bsuid: addresses.bsuid,
-    // Meta names the username of whoever has one, so none here means none.
-    username: profile && (profile.username ?? null),
+    username: profile && clearedUsername(profile.username),
     profileName: profile?.name ?? null,
     ...content,
     sentAt: inbound.timestamp,
@@ -216,7 +222,7 @@ export const readMessageEcho = (payload: unknown): MessageEcho | null => {
       wamid: echo.id,
       to: addresses.phone,
       bsuid: addresses.bsuid,
-      username: readProfile(parsed.data.value.contacts, addresses)?.username,
+      username: readProfile(parsed.data.value.contacts, addresses)?.username ?? undefined,
       ...content,
       sentAt: echo.timestamp,
     }
@@ -323,6 +329,7 @@ const historyMessageSchema = z.object({
 const historyEventSchema = z.object({
   field: z.literal("history"),
   value: z.object({
+    metadata: z.object({ display_phone_number: z.string() }).optional().catch(undefined),
     history: z.tuple([
       z.union([
         // Any error means the history will not arrive, 2593109 being the
@@ -361,22 +368,24 @@ export const readHistory = (
   const [history] = parsed.data.value.history;
   if (history.declined) return history;
   const { id, context, messages } = history.thread;
+  const business = parsed.data.value.metadata?.display_phone_number.replace(/\D/g, "");
   const addresses = readAddresses(id, context?.user_id);
   if (!addresses) return null;
   return {
     declined: false,
     history: {
       ...addresses,
-      username: context?.username,
+      username: context?.username ?? undefined,
       messages: messages.flatMap((candidate) => {
         const parsedMessage = historyMessageSchema.safeParse(candidate);
         if (!parsedMessage.success) return [];
         const { from, from_user_id, id, timestamp, text, history_context } = parsedMessage.data;
         // The Contact's own messages come from the thread's wa_id. Without one,
-        // they are those with no sender but the thread's BSUID: the business
-        // never hides its number.
-        const inbound = from ? from === addresses.phone : from_user_id === addresses.bsuid;
-        if (!from && !inbound) return [];
+        // they are those that do not come from the business, which never hides
+        // its number. The BSUID does not tell: Meta may set it on either side's.
+        if (!from && from_user_id !== addresses.bsuid) return [];
+        if (from && !addresses.phone && !business) return [];
+        const inbound = !from || (addresses.phone ? from === addresses.phone : from !== business);
         return [
           {
             wamid: id,
@@ -440,7 +449,7 @@ export const readAppContact = (payload: unknown): AppContact | null => {
       : null;
   return {
     ...addresses,
-    username: change.contact.username,
+    username: change.contact.username ?? undefined,
     name,
     changedAt: change.metadata.timestamp,
   };

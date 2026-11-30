@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
 import {
   channel,
@@ -96,6 +96,7 @@ const admit = <Event, Result>(
     tx: Transaction;
     events: Event[];
     addressHash: string;
+    bsuidHash: string | null;
     contactId: string | null;
     latest: Date;
   }) => Promise<Result>,
@@ -119,6 +120,7 @@ const admit = <Event, Result>(
       tx,
       events,
       addressHash: contactAddressHash(tenantId, addresses[0]),
+      bsuidHash: identity.bsuid ? contactAddressHash(tenantId, identity.bsuid) : null,
       contactId,
       latest,
     });
@@ -133,6 +135,7 @@ export const withContactAdmission = <Event, Result>(
     tx: Transaction;
     events: Event[];
     addressHash: string;
+    bsuidHash: string | null;
     contactId: string | null;
   }) => Promise<Result>,
 ) => admit(db, route, input, false, record);
@@ -158,18 +161,31 @@ export const withConversationAdmission = <Event, Result>(
   );
 
 // Stores the BSUID of an event that files nothing for its Contact, such as a
-// delivery status, on the Contact with its phone, creating none. Statuses come
-// often and a BSUID rarely changes, so one already stored takes no lock.
+// delivery status, on the Contact with its phone, or the phone on the one with
+// its BSUID, creating none. Statuses come often and neither changes often, so
+// one that tells nothing new takes no lock.
 export const recordContactBsuid = async (
   db: Database,
   route: ChannelRoute,
-  seen: { phone: string; bsuid: string; seenAt: Date; receivedAt?: Date },
+  seen: {
+    phone: string;
+    bsuid: string;
+    seenAt: Date;
+    receivedAt?: Date;
+    onClosed?: (conversationIds: string[]) => void;
+  },
 ) => {
-  const [found] = await db
-    .select({ bsuid: contact.bsuid })
+  const found = await db
+    .select({ phone: contact.phone, bsuid: contact.bsuid })
     .from(contact)
-    .where(and(eq(contact.tenantId, route.tenantId), eq(contact.phone, seen.phone)));
-  if (!found || found.bsuid === seen.bsuid) return;
+    .where(
+      and(
+        eq(contact.tenantId, route.tenantId),
+        or(eq(contact.phone, seen.phone), eq(contact.bsuid, seen.bsuid)),
+      ),
+    );
+  const known = found.some(({ phone, bsuid }) => phone === seen.phone && bsuid === seen.bsuid);
+  if (found.length === 0 || known) return;
   await withContactAdmission(
     db,
     route,
@@ -178,18 +194,52 @@ export const recordContactBsuid = async (
   );
 };
 
+// An address the Contact gave up. `taken` when it is a BSUID another Contact
+// has now: that Contact's own events may name it from before the move, always
+// beside a phone this one never had.
+type GivenUp = { address: string; until: Date; taken: boolean };
+
+// Whether the event, or any message of its thread, is from before `until`.
+const happenedBy = (until: Date) => sql`exists(
+  select 1 from (
+    select ${inboxEvent.payload} #>> '{value,messages,0,timestamp}'
+    union all select ${inboxEvent.payload} #>> '{value,statuses,0,timestamp}'
+    union all select ${inboxEvent.payload} #>> '{value,message_echoes,0,timestamp}'
+    union all select ${inboxEvent.payload} #>> '{value,state_sync,0,metadata,timestamp}'
+    union all select seconds #>> '{}' from jsonb_path_query(
+      ${inboxEvent.payload}, '$.value.history[*].threads[*].messages[*].timestamp') seconds
+  ) times(seconds)
+  where case when seconds ~ '^[0-9]{1,12}$'
+    then to_timestamp(seconds::bigint) <= ${until.toISOString()}::timestamptz else false end
+)`;
+
+// The events an address the Contact gave up makes its own: those received until
+// then, and later ones about what happened before it, which were filed here
+// too. The next owner of a number has another BSUID.
+const eventsOfGivenUp = ({ address, until, taken }: GivenUp, own: string[]) => {
+  const received = lte(inboxEvent.receivedAt, until);
+  const bsuidIsOwn = or(isNull(inboxEvent.contactBsuid), inArray(inboxEvent.contactBsuid, own));
+  const phoneIsOwn = or(isNull(inboxEvent.contactPhone), inArray(inboxEvent.contactPhone, own));
+  return or(
+    and(eq(inboxEvent.contactPhone, address), or(received, and(happenedBy(until), bsuidIsOwn))),
+    and(
+      eq(inboxEvent.contactBsuid, address),
+      taken ? and(phoneIsOwn, received) : or(received, happenedBy(until)),
+    ),
+  );
+};
+
 // Raw Meta events about the Contact on the Tenant's Channel keep their row, so
-// the dedupe key still makes a redelivery a no-op, but lose their content. Those
-// about an address it gave up count only until then: it may be someone else's
-// now. Unsettled ones settle now: a queued job, sweep or replay finds nothing
-// to do.
+// the dedupe key still makes a redelivery a no-op, but lose their content.
+// Unsettled ones settle now: a queued job, sweep or replay finds nothing to do.
 const eraseInboxEvents = async (
   tx: Transaction,
   tenantId: string,
   { phone, bsuid }: ContactAddresses,
-  former: { address: string; until: Date }[],
+  former: GivenUp[],
   erasedAt: Date,
 ) => {
+  const own = [...listAddresses({ phone, bsuid }), ...former.map(({ address }) => address)];
   // `or()` of nothing would match every event of the Channel.
   if (!phone && !bsuid && former.length === 0) return;
   const events = and(
@@ -203,12 +253,7 @@ const eraseInboxEvents = async (
     or(
       phone ? eq(inboxEvent.contactPhone, phone) : undefined,
       bsuid ? eq(inboxEvent.contactBsuid, bsuid) : undefined,
-      ...former.map(({ address, until }) =>
-        and(
-          or(eq(inboxEvent.contactPhone, address), eq(inboxEvent.contactBsuid, address)),
-          lte(inboxEvent.receivedAt, until),
-        ),
-      ),
+      ...former.map((row) => eventsOfGivenUp(row, own)),
     ),
   );
   await tx
@@ -262,6 +307,7 @@ export const deleteContact = async ({
     const found = await readContactAddresses(tx, tenantId, contactId);
     if (!found) return false;
     const { current, former } = found;
+    const hashOf = (address: string) => contactAddressHash(tenantId, address);
     await lockAddresses(tx, tenantId, [...current, ...former.map(({ address }) => address)]);
     // A competing deletion may have removed this id while we waited. Never
     // erase changes belonging to a fresh Contact at the same address.
@@ -269,9 +315,31 @@ export const deleteContact = async ({
     if (!locked) return false;
     if (JSON.stringify(locked) !== JSON.stringify(found)) throw addressesChanged();
     const deletedAt = clock.now();
-    const barriers = [...current.map((address) => ({ address, until: deletedAt })), ...former].map(
-      ({ address, until }) => ({ hash: contactAddressHash(tenantId, address), until }),
-    );
+    const takenBsuids = former.length
+      ? await tx
+          .select({ bsuid: contact.bsuid })
+          .from(contact)
+          .where(
+            and(
+              eq(contact.tenantId, tenantId),
+              ne(contact.id, contactId),
+              inArray(
+                contact.bsuid,
+                former.map(({ address }) => address),
+              ),
+            ),
+          )
+      : [];
+    const givenUp = former.map((row) => ({
+      ...row,
+      taken: takenBsuids.some(({ bsuid }) => bsuid === row.address),
+    }));
+    // Not for a BSUID another Contact has now: it would bar what that Contact
+    // sent before the move. What names only that BSUID is filed there anyway.
+    const barriers = [
+      ...current.map((address) => ({ address, until: deletedAt })),
+      ...givenUp.filter(({ taken }) => !taken),
+    ].map(({ address, until }) => ({ hash: hashOf(address), until }));
     const wamids = tx
       .select({ wamid: message.wamid })
       .from(message)
@@ -283,10 +351,15 @@ export const deleteContact = async ({
         and(
           eq(messageChange.tenantId, scope.tenantId),
           or(
-            ...barriers.map(({ hash, until }) =>
+            inArray(messageChange.contactAddressHash, current.map(hashOf)),
+            inArray(messageChange.contactBsuidHash, current.map(hashOf)),
+            ...givenUp.map(({ address, until, taken }) =>
               and(
-                eq(messageChange.contactAddressHash, hash),
-                until === deletedAt ? undefined : lte(messageChange.changedAt, until),
+                lte(messageChange.changedAt, until),
+                or(
+                  eq(messageChange.contactAddressHash, hashOf(address)),
+                  taken ? undefined : eq(messageChange.contactBsuidHash, hashOf(address)),
+                ),
               ),
             ),
             inArray(messageChange.originalWamid, wamids),
@@ -308,7 +381,7 @@ export const deleteContact = async ({
           target: [contactDeletion.tenantId, contactDeletion.addressHash],
           set: { deletedAt: sql`greatest(${contactDeletion.deletedAt}, excluded.deleted_at)` },
         });
-    await eraseInboxEvents(tx, tenantId, found, former, deletedAt);
+    await eraseInboxEvents(tx, tenantId, found, givenUp, deletedAt);
     // The entry keeps the Contact's id, which no longer resolves: nothing
     // in it identifies the person.
     await recordMemberActivity(tx, scope, {

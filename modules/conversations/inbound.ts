@@ -17,6 +17,7 @@ export type InboundTextMessage = {
   text: string;
   sentAt: Date;
   receivedAt?: Date;
+  onClosed?: (conversationIds: string[]) => void;
 };
 
 export type InboundMessage = Omit<InboundTextMessage, "text"> & {
@@ -48,6 +49,7 @@ export const recordInboundMessage = async (
       username: inbound.username,
       profileName: inbound.profileName,
       receivedAt: inbound.receivedAt,
+      onClosed: inbound.onClosed,
       events: [inbound],
       occurredAt: (event) => event.sentAt,
     },

@@ -216,8 +216,9 @@ A replay barrier stores only the Tenant ID, a SHA-256 hash of the Tenant ID and
 address, and the deletion time: one for each address the Contact had, its phone
 and its BSUID ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)). An
 event that names one is suppressed if it predates the deletion. An address the
-Contact had given up, such as an old number, is barred and erased only until
-then, since someone else may have it now. This is pseudonymous erasure metadata,
+Contact had given up, such as an old number, is barred and erased only for what
+happened or was received until then, since someone else may have it now. A BSUID
+another Contact has now is not barred. This is pseudonymous erasure metadata,
 not an anonymization guarantee. It is retained until the Tenant is deleted and
 contains no names, raw phones or BSUIDs, or message content. Contact writes and deletion
 share a short transaction lock per address; external calls never hold this lock.

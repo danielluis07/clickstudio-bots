@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "737adcef-b05f-443c-b473-27bf7128a420",
+  "id": "039d4144-9509-43ba-93e1-ccd81c8f8424",
   "prevIds": [
     "9b207187-2cd6-4f02-ab1d-987664efc395"
   ],
@@ -40,6 +40,24 @@
       ],
       "reads": [
         "n|tbl|public.contact",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "message_change",
+        "contact_bsuid_hash"
+      ],
+      "writes": [
+        "s|col|public.message_change.contact_bsuid_hash",
+        "n|col|public.message_change.contact_bsuid_hash",
+        "e|col|public.message_change.contact_bsuid_hash"
+      ],
+      "reads": [
+        "n|tbl|public.message_change",
         "n|sch|public"
       ]
     },
@@ -101,6 +119,27 @@
         "n|sch|public",
         "n|col|public.contact_former_address.tenant_id",
         "n|col|public.contact_former_address.address"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_change",
+        "message_change_tenant_id_contact_bsuid_hash_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_change_tenant_id_contact_bsuid_hash_idx",
+        "n|idx|public.message_change_tenant_id_contact_bsuid_hash_idx",
+        "e|idx|public.message_change_tenant_id_contact_bsuid_hash_idx",
+        "n|rel|public.message_change_tenant_id_contact_bsuid_hash_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_change",
+        "n|sch|public",
+        "n|col|public.message_change.tenant_id",
+        "n|col|public.message_change.contact_bsuid_hash"
       ]
     },
     {
@@ -244,6 +283,22 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "message_change",
+        "name": "contact_bsuid_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "contact_former_address",
         "name": "contact_former_address_contact_id_address_unique",
         "nameExplicit": true,
@@ -288,6 +343,37 @@
           },
           {
             "value": "address",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_change",
+        "name": "message_change_tenant_id_contact_bsuid_hash_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "tenant_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "contact_bsuid_hash",
             "isExpression": false,
             "asc": true,
             "nullsFirst": false,

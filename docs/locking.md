@@ -246,6 +246,7 @@ Tenant deletion cascades into `subscription`, `subscription_charge` and
 | --- | --- | --- |
 | `lockActiveTenant`, `contact-deletion.ts` (from admission and `recordNumberChange`) | Tenant row `for share` | Admission against cancellation and Tenant deletion: a job that already resolved a Channel either finishes before cancellation commits, or sees `canceled_at` and files nothing. |
 | `closeConversations`, `modules/conversations/contact-identity.ts` (from admission, when a Contact is left with no address) | Conversation rows `for update`, ascending id: that Contact's and the one's that took its BSUID | Admission writes the second right after. A bulk return to the Bot takes both in the same order. |
+| `lockConversation` (from `handOff` and `takeOver`, `handoff.ts`) | Conversation row `for update` | Whether the Contact can still be reached: `closeConversations` holds this row when that changes, and an `UPDATE` that waited for it would still read the Contact as it was. Every caller takes this row next anyway. |
 | `acceptInvitation`, `modules/tenancy/onboarding.ts` | Tenant row `for share` | Joining a Tenant against its cancellation or deletion. |
 | `claim` (cancel, reactivate, disconnect), `modules/tenancy/lifecycle.ts` | Tenant row `for update` | Claiming the Tenant lifecycle lease and recording cancellation, against every `for share` holder. |
 | `reactivate`, `lifecycle.ts` | Tenant row `for update` | Clearing `canceled_at` only while the lease token is still this operation's and the recovery window is open. |
