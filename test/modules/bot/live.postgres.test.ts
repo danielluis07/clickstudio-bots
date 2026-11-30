@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { botReplyUsage, contact, conversation, handoffEvent, message } from "@/db/schema";
 import {
   dailyContactReplyLimit,
@@ -395,70 +395,88 @@ suite("live turns on real Postgres", () => {
     });
   });
 
-  test("events that swap BSUIDs between two Contacts never deadlock", async () => {
+  // Resolves once this many other sessions wait for a lock, so a test forces the
+  // one interleaving it is about instead of repeating until it happens.
+  const lockWaiters = async (count: number) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const { rows } = await database.db.execute<{ waiting: number }>(sql`
+        select count(*)::int as waiting from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`);
+      if (rows[0].waiting >= count) return;
+      await Bun.sleep(20);
+    }
+    throw new Error(`Never saw ${count} sessions waiting for a lock`);
+  };
+
+  test("events that swap BSUIDs between two Contacts do not deadlock", async () => {
     const { db, scope, route, clock } = await setup();
-    const phones = ["5511999990002", "5511999990003"] as const;
-    const bsuids = ["BR.swapA", "BR.swapB"] as const;
-    const start = clock.now().getTime();
-    const receive = (from: string, bsuid: string, step: number) =>
+    const ana = "5511999990002";
+    const bruno = "5511999990003";
+    const receive = (from: string, bsuid: string, seconds: number) =>
       recordInboundTextMessage(db, route, {
         wamid: crypto.randomUUID(),
         from,
         bsuid,
         profileName: null,
         text: "Oi",
-        sentAt: new Date(start + step * 1000),
+        sentAt: new Date(clock.now().getTime() + seconds * 1000),
       });
-    for (let round = 0; round < 25; round++) {
-      const swapped = round % 2;
-      const results = await Promise.allSettled([
-        receive(phones[0], bsuids[swapped], round),
-        receive(phones[1], bsuids[1 - swapped], round),
-        receive(phones[0], bsuids[1 - swapped], round),
-        receive(phones[1], bsuids[swapped], round),
-      ]);
-      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
-    }
-    const stored = await db
-      .select({ bsuid: contact.bsuid })
-      .from(contact)
-      .where(eq(contact.tenantId, scope.tenantId));
-    const held = stored.flatMap(({ bsuid }) => bsuid ?? []);
-    expect(new Set(held).size).toBe(held.length);
-  });
-
-  test("deleting a Contact whose BSUID is changing erases it and never deadlocks", async () => {
-    const { db, scope, route, clock, dependencies } = await setup();
-    for (let round = 0; round < 15; round++) {
-      const phone = `55119888${String(round).padStart(5, "0")}`;
-      const receive = (bsuid: string, offset: number) =>
-        recordInboundTextMessage(db, route, {
-          wamid: crypto.randomUUID(),
-          from: phone,
-          bsuid,
-          profileName: null,
-          text: "Oi",
-          // Before the deletion, so none of them may survive it.
-          sentAt: new Date(clock.now().getTime() - 60_000 + offset),
-        });
-      await receive(`BR.old${round}`, 0);
-      const [found] = await db
+    await receive(ana, "BR.a", 0);
+    await receive(bruno, "BR.b", 0);
+    let swap: Promise<PromiseSettledResult<string | null>[]>;
+    // Holding both rows lets each event reach its first one, then frees them at once.
+    await db.transaction(async (tx) => {
+      await tx
         .select({ id: contact.id })
         .from(contact)
-        .where(eq(contact.phone, phone));
-      const results = await Promise.allSettled([
-        receive(`BR.mid${round}`, 1000),
-        deleteContact({
-          db,
-          scope,
-          clock,
-          notifier: dependencies.notifier,
-          contactId: found.id,
-        }),
-        receive(`BR.new${round}`, 2000),
-      ]);
-      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
-      expect(await db.select().from(contact).where(eq(contact.phone, phone))).toEqual([]);
-    }
+        .where(eq(contact.tenantId, scope.tenantId))
+        .for("update");
+      swap = Promise.allSettled([receive(ana, "BR.b", 1), receive(bruno, "BR.a", 1)]);
+      await lockWaiters(2);
+    });
+    expect((await swap!).map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+    const stored = await db
+      .select({ phone: contact.phone, bsuid: contact.bsuid })
+      .from(contact)
+      .where(eq(contact.tenantId, scope.tenantId));
+    expect(Object.fromEntries(stored.map(({ phone, bsuid }) => [phone, bsuid]))).toMatchObject({
+      [ana]: "BR.b",
+      [bruno]: "BR.a",
+    });
+  });
+
+  test("deleting a Contact whose BSUID changes meanwhile bars the new one", async () => {
+    const { db, scope, route, clock, dependencies } = await setup();
+    const phone = "5511999990004";
+    const inboundFrom = (from: string, bsuid: string, seconds: number) => ({
+      wamid: crypto.randomUUID(),
+      from,
+      bsuid,
+      profileName: null,
+      text: "Oi",
+      // Before the deletion, so none of them may survive it.
+      sentAt: new Date(clock.now().getTime() - 60_000 + seconds * 1000),
+    });
+    const ofTenant = eq(contact.tenantId, scope.tenantId);
+    const before = await db.select({ id: contact.id }).from(contact).where(ofTenant);
+    await recordInboundTextMessage(db, route, inboundFrom(phone, "BR.old", 0));
+    const [{ id: contactId }] = await db
+      .select({ id: contact.id })
+      .from(contact)
+      .where(and(ofTenant, eq(contact.phone, phone)));
+    let deletion: ReturnType<typeof deleteContact>;
+    // The deletion reads the old BSUID, then waits for the phone's lock while
+    // the event that holds it stores the new one.
+    await db.transaction(async (tx) => {
+      await recordInboundTextMessage(tx, route, inboundFrom(phone, "BR.new", 1));
+      const { notifier } = dependencies;
+      deletion = deleteContact({ db, scope, clock, notifier, contactId });
+      await lockWaiters(1);
+    });
+    expect(await deletion!).toEqual({ ok: true });
+    // Only its BSUID says it is the deleted Contact's.
+    await recordInboundTextMessage(db, route, inboundFrom("551199990004", "BR.new", 2));
+    expect(await db.select({ id: contact.id }).from(contact).where(ofTenant)).toEqual(before);
   });
 });
