@@ -103,6 +103,9 @@ export const subscriptionCharge = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
     mercadoPagoId: text("mercado_pago_id").notNull().unique(),
+    // The preapproval it charged, which may since have been replaced, or
+    // cancelled as a duplicate. Null only for one stored before this column.
+    subscriptionMercadoPagoId: text("subscription_mercado_pago_id"),
     // Mercado Pago's own status: `approved`, `rejected`, `refunded`, …
     status: text("status").notNull(),
     amountCents: integer("amount_cents").notNull(),

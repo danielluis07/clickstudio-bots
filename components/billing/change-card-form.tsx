@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CardPaymentBrickFrame } from "@/components/billing/card-payment-brick-frame";
 import { FormMessage } from "@/components/forms/form-message";
-import { useCardPaymentBrick } from "@/modules/billing/hooks";
+import { useCardPaymentBrick, useRefreshBillingStatus } from "@/modules/billing/hooks";
 import { idleFormState, type FormState } from "@/server/actions/form-state";
 import { changeCardAction } from "@/server/actions/billing";
 
@@ -22,6 +22,7 @@ export function ChangeCardForm({
   onChanged: (state: FormState) => void;
 }) {
   const [state, setState] = useState<FormState>(idleFormState);
+  const refreshBillingStatus = useRefreshBillingStatus();
   const { containerId, status } = useCardPaymentBrick({
     publicKey,
     amountCents,
@@ -33,6 +34,7 @@ export function ChangeCardForm({
         throw new Error("card change refused");
       }
       onChanged(result);
+      void refreshBillingStatus();
     },
   });
 

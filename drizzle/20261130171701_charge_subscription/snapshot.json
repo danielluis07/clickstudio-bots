@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "e504c987-fee2-44fa-932d-abb5899b498a",
+  "prevIds": [
+    "fd972309-adb4-442f-b0f5-bce4b7f06026"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "subscription_charge",
+        "subscription_mercado_pago_id"
+      ],
+      "writes": [
+        "s|col|public.subscription_charge.subscription_mercado_pago_id",
+        "n|col|public.subscription_charge.subscription_mercado_pago_id",
+        "e|col|public.subscription_charge.subscription_mercado_pago_id"
+      ],
+      "reads": [
+        "n|tbl|public.subscription_charge",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "subscription_charge",
+        "name": "subscription_mercado_pago_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "subscription_charge" ADD COLUMN "subscription_mercado_pago_id" text;

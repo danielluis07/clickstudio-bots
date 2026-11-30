@@ -100,8 +100,25 @@ While a Tenant is Suspended:
 - Contact messages are still received and stored, and Members still open
   Conversations and send replies: `activeTenant` (`modules/channels`) ignores
   suspension.
-- Every Member sees a banner above the dashboard. Only the owner's banner
-  links to the billing page.
+- Every Member sees a banner above the dashboard that says why. Only the
+  owner's banner links to the billing page; other Members are asked to speak
+  to the owner.
+
+`billing.status` and `billing.checkout` return the cause (`suspensionCause`,
+read by `modules/billing/suspension.ts`), or null while the Tenant isn't
+Suspended or billing is off. The banner and the billing page use it:
+
+| Cause | When | The owner is asked to |
+| --- | --- | --- |
+| `trial_ended` | No Subscription | subscribe |
+| `charge_unpaid` | A Subscription that isn't `cancelled`, with a Grace period (even one that ended), `paused`, or whose latest Charge was refused | change the card |
+| `awaiting_charge` | Any other Subscription that isn't `cancelled`: just made, not confirmed yet, or with a retry under way | wait |
+| `subscription_cancelled` | A `cancelled` Subscription | subscribe again |
+
+A refusal while Suspended starts no Grace period, which is why the latest
+Charge counts. Only Charges of the Subscription itself do
+(`subscription_charge.subscription_mercado_pago_id`), not those of one it
+replaced or of a duplicate.
 
 Suspended is separate from a canceled Tenant (`canceled_at`) and from a Bot
 the owner paused (`channel.bot_paused`).
@@ -284,7 +301,7 @@ Mercado Pago's docs don't say whether changing the card charges the overdue
 amount at once or waits for the next retry, so nothing is charged by us: the
 next retry charges the new card, and that charge ends the Grace period and
 any suspension like any successful charge (see below). The owner is told the
-overdue charge will be made on the new card at Mercado Pago's next try.
+overdue charge (or the one refused while Suspended) will be made on the new card at Mercado Pago's next try.
 
 ## Cancelling
 

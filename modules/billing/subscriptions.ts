@@ -20,6 +20,7 @@ import type { Clock } from "@/platform/clock";
 import { annotateError, logError, type Diagnostics } from "@/platform/diagnostics";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
 import { activeStatus, cancelledStatus, pausedStatus } from "@/modules/billing/provider-status";
+import { readSuspensionCause } from "@/modules/billing/suspension";
 import type {
   ProviderPayment,
   ProviderSubscription,
@@ -122,9 +123,11 @@ export const createSubscriptions = ({
       .select({ trialEndsAt: organization.trialEndsAt, suspendedAt: organization.suspendedAt })
       .from(organization)
       .where(eq(organization.id, tenantId));
+    const suspended = enabled && Boolean(tenant?.suspendedAt);
     return {
       trialEndsAt: enabled ? (tenant?.trialEndsAt ?? null) : null,
-      suspended: enabled && Boolean(tenant?.suspendedAt),
+      suspended,
+      suspensionCause: suspended ? await readSuspensionCause(db, tenantId) : null,
     };
   };
 
@@ -282,7 +285,7 @@ export const createSubscriptions = ({
   // of it is already stored. Returns whether it stored one: a card check isn't.
   const storeCharge = async (row: OurSubscription, payment: ProviderPayment) => {
     if (isCardCheck(row, payment.amountCents)) return false;
-    const values = chargeValues(payment);
+    const values = { ...chargeValues(payment), subscriptionMercadoPagoId: row.mercadoPagoId };
     const [stored] = await db
       .insert(subscriptionCharge)
       .values({ tenantId: row.tenantId, mercadoPagoId: payment.id, ...values })
@@ -566,7 +569,8 @@ export const createSubscriptions = ({
     // paused one is resumed. Mercado Pago doesn't document charging an
     // overdue amount when the card changes: its retries charge the new card,
     // and that charge ends the Grace period as any successful charge does.
-    // `overdue` says a failed charge is still waiting for one.
+    // `overdue` says a failed charge is still waiting for one, with a Grace
+    // period or, for one refused while Suspended, without.
     async changeCard(scope: TenantScope, card: BrickCard) {
       if (!(await canManage(scope))) return forbidden;
       if (!config) return { ok: false as const, error: "unavailable" as const };
@@ -591,7 +595,11 @@ export const createSubscriptions = ({
         .where(eq(subscription.mercadoPagoId, stored.mercadoPagoId));
       await applySubscription(changed.subscription);
       const after = await storedSubscription(scope.tenantId);
-      return { ok: true as const, overdue: Boolean(after?.graceEndsAt) };
+      const { suspensionCause } = await tenantState(scope.tenantId);
+      return {
+        ok: true as const,
+        overdue: Boolean(after?.graceEndsAt) || suspensionCause === "charge_unpaid",
+      };
     },
 
     // The owner cancels the Subscription. Mercado Pago never charges it again,

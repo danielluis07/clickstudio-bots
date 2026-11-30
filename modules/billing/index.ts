@@ -8,6 +8,7 @@ export {
   type BillingCheckout,
   type TenantTrial,
 } from "@/modules/billing/billing";
+export type { SuspensionCause } from "@/modules/billing/suspension";
 export { planAmountCents, type BrickCard } from "@/modules/billing/subscriptions";
 export {
   billingCardLabel,

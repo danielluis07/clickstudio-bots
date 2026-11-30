@@ -8,11 +8,11 @@ import { useBillingStatus } from "@/modules/billing/hooks";
 // the Trial's last days. Nothing while loading, on error or with billing off.
 export function BillingBanner() {
   const { data } = useBillingStatus();
-  if (!data?.suspended && data?.trialDaysLeft == null) return null;
+  if (!data?.suspensionCause && data?.trialDaysLeft == null) return null;
   return (
     <div className="px-4 pt-4 sm:px-6">
-      {data.suspended ? (
-        <SuspensionNotice suspended isOwner={data.isOwner} />
+      {data.suspensionCause ? (
+        <SuspensionNotice cause={data.suspensionCause} isOwner={data.isOwner} />
       ) : (
         <TrialNotice daysLeft={data.trialDaysLeft} isOwner={data.isOwner} />
       )}
