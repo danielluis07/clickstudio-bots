@@ -152,7 +152,8 @@ export type LiveBotTurn = {
     },
   ): Promise<string | { withheld: true } | null>;
   // Records the sent Bot reply's wamid. `onAcknowledged` runs in the same
-  // transaction, only the first time the wamid is recorded.
+  // transaction, only the first time the wamid is recorded. A reply Meta has
+  // already reported as failed hands off.
   acknowledge(
     messageId: string,
     wamid: string,
@@ -230,9 +231,12 @@ export const runBotTurn = async <T>(
         return reserved;
       },
       async acknowledge(messageId, wamid, onAcknowledged) {
+        const raised: AlertPing[] = [];
         await db.transaction(async (tx) => {
-          if (await recordSentWamid(tx, scope, messageId, wamid)) await onAcknowledged?.(tx);
+          if (await recordSentWamid(tx, scope, messageId, wamid, raised))
+            await onAcknowledged?.(tx);
         });
+        alerts.push(...raised);
         await notify();
         followUp = true;
       },

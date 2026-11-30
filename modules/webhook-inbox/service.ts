@@ -112,7 +112,12 @@ export const createWebhookInbox = ({
     const statusUpdate = readMessageStatus(payload);
     if (statusUpdate)
       return {
-        conversationId: await recordMessageStatus(db, route, { ...statusUpdate, receivedAt }),
+        conversationId: await recordMessageStatus(
+          db,
+          route,
+          { ...statusUpdate, receivedAt },
+          alerts,
+        ),
       };
     const echo = readMessageEcho(payload);
     if (echo)

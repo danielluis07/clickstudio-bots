@@ -2,9 +2,12 @@ import { and, eq, lt, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/database";
 import { earlyMessageStatus, message } from "@/db/schema";
 import type { ChannelRoute } from "@/modules/channels";
+import { lockConversation } from "@/modules/conversations/conversation-lock";
 import { findMessageConversation } from "@/modules/conversations/message-conversation";
+import { handOffUndelivered } from "@/modules/conversations/undelivered";
 import { lockWamid } from "@/modules/conversations/wamid-lock";
 import type { Clock } from "@/platform/clock";
+import type { AlertPing } from "@/platform/notifier";
 import { dayMs } from "@/platform/time";
 
 export type MessageStatusUpdate = {
@@ -27,13 +30,14 @@ const rankOf = (status: SQL | AnyColumn) =>
     sql`, `,
   )}]::text[], ${status})`;
 
-const advanceStatus = (
+// True when the message's status moved; a repeated or older one moves nothing.
+const advanceStatus = async (
   tx: Transaction,
   tenantId: string,
   wamid: string,
   { status, failureCode }: Pick<MessageStatusUpdate, "status" | "failureCode">,
-) =>
-  tx
+) => {
+  const advanced = await tx
     .update(message)
     .set({ status, failureCode: status === "failed" ? (failureCode ?? null) : null })
     .where(
@@ -43,30 +47,43 @@ const advanceStatus = (
         eq(message.direction, "outbound"),
         sql`${rankOf(message.status)} < ${rankOf(sql`${status}::text`)}`,
       ),
-    );
+    )
+    .returning({ id: message.id });
+  return advanced.length > 0;
+};
 
 // Applies the status kept for a wamid that had not been stored when it
-// arrived. The caller has just stored the wamid, under its lock.
+// arrived. The caller has just stored the wamid, under its lock. Returns the
+// status the message moved to, or null when none was kept or it moved nothing.
 export const applyEarlyStatus = async (tx: Transaction, tenantId: string, wamid: string) => {
   const [early] = await tx
     .delete(earlyMessageStatus)
     .where(and(eq(earlyMessageStatus.tenantId, tenantId), eq(earlyMessageStatus.wamid, wamid)))
     .returning({ status: earlyMessageStatus.status, failureCode: earlyMessageStatus.failureCode });
-  if (early) await advanceStatus(tx, tenantId, wamid, early);
+  return early && (await advanceStatus(tx, tenantId, wamid, early)) ? early.status : null;
 };
 
 // Reflects Meta's delivery status on the Channel's outbound message. Creates
 // no message: a status that arrives before its wamid is stored, as when it
-// wins the race with the send's own answer, is kept until the wamid is.
-export const recordMessageStatus = (
+// wins the race with the send's own answer, is kept until the wamid is. A Bot
+// reply that fails hands off to the team, once however often Meta repeats the
+// status. The Alerts that raises are added to `alerts` once the transaction has
+// committed, for the caller to announce.
+export const recordMessageStatus = async (
   db: Database,
   route: ChannelRoute,
   update: MessageStatusUpdate & { receivedAt: Date },
-) =>
-  db.transaction(async (tx) => {
+  alerts?: AlertPing[],
+) => {
+  const raised: AlertPing[] = [];
+  const conversationId = await db.transaction(async (tx) => {
     await lockWamid(tx, route.tenantId, update.wamid);
     const [stored] = await tx
-      .select({ id: message.id })
+      .select({
+        origin: message.origin,
+        conversationId: message.conversationId,
+        createdAt: message.createdAt,
+      })
       .from(message)
       .where(and(eq(message.tenantId, route.tenantId), eq(message.wamid, update.wamid)));
     if (!stored) {
@@ -86,11 +103,17 @@ export const recordMessageStatus = (
         });
       return null;
     }
-    await advanceStatus(tx, route.tenantId, update.wamid, update);
+    const botReplyFailed = stored.origin === "bot" && update.status === "failed";
+    if (botReplyFailed) await lockConversation(tx, route.tenantId, stored.conversationId);
+    const advanced = await advanceStatus(tx, route.tenantId, update.wamid, update);
+    if (botReplyFailed && advanced) await handOffUndelivered(tx, route, stored, raised);
     // Look up even on a retry that already applied the status: a failed ping
     // must still be deliverable after the database write committed.
     return findMessageConversation(tx, route, update.wamid, "outbound");
   });
+  alerts?.push(...raised);
+  return conversationId;
+};
 
 // Drops early statuses whose message never got its wamid stored.
 export const pruneEarlyMessageStatuses = async (db: Database, clock: Clock) => {

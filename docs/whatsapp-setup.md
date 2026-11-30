@@ -146,7 +146,8 @@ and replaying those uses the [internal recovery view](inbox-operations.md).
 
 A delivery status moves its outbound message's status forward, never back. A
 `failed` status keeps Meta's first error code in `failure_code`, and the inbox
-shows it with a Portuguese reason for the common ones. Meta's
+shows it with a Portuguese reason for the common ones. One for a Bot reply hands
+the Conversation off ([Undelivered replies](handoff.md#undelivered-replies)). Meta's
 first status can be processed before the platform stores the wamid Meta answered
 the send with (#146). Such a status settles as `processed` and is kept in
 `early_message_status`, under the same per-wamid lock that storing the wamid
@@ -259,7 +260,8 @@ either, so a Handoff would not help.
 | `restricted` | `account_update`: `ACCOUNT_RESTRICTION` with `RESTRICTED_CUSTOMER_INITIATED_MESSAGING` | Its `expiration` passes; never without one |
 
 A transient refusal (429, Meta's throttling codes, a 5xx) or a send that may
-have reached Meta never changes the health. The send that meets a rejected
+have reached Meta never changes the health, nor does a `failed` delivery status,
+whatever its code. The send that meets a rejected
 credential still fails its reply and hands off as **Bot indisponível**, once.
 A lesser state never replaces a more lasting one: removal over a ban, a ban
 over a rejected credential or a restriction.

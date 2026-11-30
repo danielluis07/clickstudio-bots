@@ -141,7 +141,9 @@ reservation, so a crash after sending cannot lose the ownership change.
 Success records the wamid and delivery status in one transaction,
 reconciling an own echo that arrived first. Member Handoffs, resumption and the
 waiting list are described in [Handoff ownership and controls](handoff.md). A retry finding pending without a
-wamid marks it failed and hands off as **Bot indisponível**; it never resends.
+wamid marks it failed and hands off as **Bot indisponível**; it never resends. Nor is a reply resent that
+Meta accepted and later reports as failed: it hands off as
+[Resposta não entregue](handoff.md#undelivered-replies).
 
 The [sweep](inbox-operations.md#the-sweep), every 30 minutes, fails stuck
 pending sends once their lease is absent or expired, hands off those

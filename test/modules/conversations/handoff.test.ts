@@ -15,6 +15,7 @@ import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
 import {
   createConversationRepository,
   createHandoffControls,
+  createMemberAlerts,
   handOffAndNotify,
   createReplyService,
   recordInboundMessage,
@@ -39,6 +40,7 @@ import {
   referencingChange,
   metaDelivery,
   signMetaDelivery,
+  statusChange,
 } from "@/test/support/meta-webhook";
 
 let db: Database;
@@ -1050,6 +1052,23 @@ const appEcho = ({ phoneNumberId, deliver, timestamp }: Fixture) =>
     }),
   );
 
+// Meta reports the message as failed. A later timestamp is another delivery of
+// the status, which the webhook inbox does not drop as a duplicate.
+const failDelivery = (
+  { phoneNumberId, deliver }: Fixture,
+  wamid = "wamid.OUT1",
+  { errorCode = 131026, timestamp = "1792497700" } = {},
+) => deliver(statusChange({ phoneNumberId, wamid, status: "failed", errorCode, timestamp }));
+
+const answerContact = async ({ model, worker, conversationId }: Fixture) => {
+  model.script({ text: "O corte custa R$ 80." });
+  await worker.run(conversationId);
+};
+
+// The echo of the Bot's own send, processed before Meta answers the send.
+const ownEcho = ({ phoneNumberId, deliver, timestamp }: Fixture, wamid: string) =>
+  deliver(messageEchoChange({ phoneNumberId, wamid, to: contactPhone, timestamp: timestamp() }));
+
 type HandoffTransition = {
   trigger: string;
   reason: ConversationHandoffReason;
@@ -1134,6 +1153,45 @@ const handoffTransitions: HandoffTransition[] = [
     },
   },
   {
+    trigger: "a Bot reply Meta reports as failed",
+    reason: "reply_undelivered",
+    act: async (fixture) => {
+      await answerContact(fixture);
+      await failDelivery(fixture);
+    },
+  },
+  {
+    trigger: "a Bot reply Meta reports as failed before its wamid is stored",
+    reason: "reply_undelivered",
+    act: (fixture) => {
+      fixture.sender.beforeAnswering((wamid) => failDelivery(fixture, wamid));
+      return answerContact(fixture);
+    },
+  },
+  {
+    trigger: "a Bot reply whose echo Meta reports as failed before its wamid is stored",
+    reason: "reply_undelivered",
+    act: (fixture) => {
+      fixture.sender.beforeAnswering(async (wamid) => {
+        await ownEcho(fixture, wamid);
+        await failDelivery(fixture, wamid);
+      });
+      return answerContact(fixture);
+    },
+  },
+  {
+    trigger:
+      "a Bot reply whose echo arrives after its failed status and before its wamid is stored",
+    reason: "reply_undelivered",
+    act: (fixture) => {
+      fixture.sender.beforeAnswering(async (wamid) => {
+        await failDelivery(fixture, wamid);
+        await ownEcho(fixture, wamid);
+      });
+      return answerContact(fixture);
+    },
+  },
+  {
     trigger: "the sweep, failing a Bot reply stranded by a crashed turn",
     reason: "bot_unavailable",
     act: async ({ scope, clock, worker, conversationId }) => {
@@ -1192,6 +1250,7 @@ test("every Handoff reason records one event when the Conversation changes hands
     "contact_request",
     "handoff_topic",
     "bot_unavailable",
+    "reply_undelivered",
     "allowance_exhausted",
     "contact_cap_reached",
     "claimed",
@@ -1214,6 +1273,193 @@ test("every Handoff reason records one event when the Conversation changes hands
       memberId: null,
     })),
   );
+});
+
+// The Bot's messages, oldest first, with what Meta said of their delivery.
+const botMessages = async (conversationId: string) =>
+  db
+    .select({ text: message.text, status: message.status, failureCode: message.failureCode })
+    .from(message)
+    .where(and(eq(message.conversationId, conversationId), eq(message.origin, "bot")))
+    .orderBy(message.sentAt, message.id);
+
+const handoffAlerts = async ({ scope, clock }: Fixture) =>
+  (await createMemberAlerts({ db, clock }, scope).list()).alerts.filter(
+    ({ kind }) => kind === "handoff",
+  );
+
+const beforeItsWamid = (fixture: Fixture) => {
+  fixture.sender.beforeAnswering((wamid) => failDelivery(fixture, wamid));
+  return answerContact(fixture);
+};
+
+test.each([
+  [
+    "after it was sent",
+    async (fixture: Fixture) => {
+      await answerContact(fixture);
+      await failDelivery(fixture);
+    },
+  ],
+  ["before its wamid was stored", beforeItsWamid],
+  [
+    "through its echo, before its wamid was stored",
+    (fixture: Fixture) => {
+      fixture.sender.beforeAnswering(async (wamid) => {
+        await ownEcho(fixture, wamid);
+        await failDelivery(fixture, wamid);
+      });
+      return answerContact(fixture);
+    },
+  ],
+] as const)(
+  "a Bot reply that failed %s alerts once, keeps Meta's code and is never resent",
+  async (_when, act) => {
+    const fixture = await setup();
+    const { scope, conversationId, sender, notifier, queue, worker } = fixture;
+
+    await act(fixture);
+    await failDelivery(fixture, "wamid.OUT1", { timestamp: "1792497800" });
+    queue.take();
+    await worker.run(conversationId);
+    await worker.sweep();
+
+    const alerts = await handoffAlerts(fixture);
+    expect(alerts).toMatchObject([{ conversationId, count: 1 }]);
+    expect(notifier.alerts).toEqual([
+      { tenantId: scope.tenantId, ping: { memberId: scope.memberId, alertId: alerts[0].id } },
+    ]);
+    expect(await handoffEvents(conversationId)).toHaveLength(1);
+    expect(sender.attempts).toBe(1);
+    expect(queue.take()).toEqual([]);
+    expect(await botMessages(conversationId)).toEqual([
+      { text: "O corte custa R$ 80.", status: "failed", failureCode: 131026 },
+    ]);
+  },
+);
+
+test("a failed status redelivered after Resolvida does not hand off again", async () => {
+  const fixture = await setup();
+  const { scope, conversationId, controls, ownership } = fixture;
+  await answerContact(fixture);
+  await failDelivery(fixture);
+  await controls.resolve(scope, conversationId);
+
+  await failDelivery(fixture, "wamid.OUT1", { timestamp: "1792497800" });
+
+  expect(await ownership()).toEqual({ owner: "bot", handoffReason: null, waiting: false });
+  expect(await handoffAlerts(fixture)).toMatchObject([{ count: 1 }]);
+});
+
+test.each([
+  [
+    "a Member",
+    "claimed",
+    0,
+    async (fixture: Fixture) => {
+      await answerContact(fixture);
+      await fixture.controls.takeOver(fixture.scope, fixture.conversationId);
+    },
+  ],
+  [
+    "the Model's own Handoff",
+    "contact_request",
+    1,
+    ({ model, worker, conversationId }: Fixture) => {
+      model.script({
+        toolCalls: [{ id: "handoff", name: "handoff", input: { reason: "contact_request" } }],
+      });
+      return worker.run(conversationId);
+    },
+  ],
+  ["the Model's unavailability", "bot_unavailable", 1, (fixture: Fixture) => failModel(fixture)],
+] as const)(
+  "a Bot reply that fails once the Conversation is with the team through %s keeps its reason and raises no Alert",
+  async (_who, reason, alertCount, act) => {
+    const fixture = await setup();
+    await act(fixture);
+    const before = await ownershipColumns(fixture.conversationId);
+
+    await failDelivery(fixture);
+
+    expect(await ownershipColumns(fixture.conversationId)).toEqual(before);
+    expect(before).toMatchObject({ owner: "team", handoffReason: reason });
+    const alerts = await handoffAlerts(fixture);
+    expect(alerts.map(({ count }) => count)).toEqual(Array(alertCount).fill(1));
+    expect(await handoffEvents(fixture.conversationId)).toHaveLength(1);
+  },
+);
+
+test("a Conversation handed off for an undelivered reply stays with the team when the Contact writes again", async () => {
+  const fixture = await setup();
+  const { conversationId, receive, worker, sender, ownership } = fixture;
+  await answerContact(fixture);
+  await failDelivery(fixture);
+
+  await receive("Alô?");
+  await worker.run(conversationId);
+
+  expect(await ownership()).toEqual({
+    owner: "team",
+    handoffReason: "reply_undelivered",
+    waiting: true,
+  });
+  expect(sender.sent).toHaveLength(1);
+});
+
+test("a dashboard reply Meta reports as failed hands off and alerts nobody again", async () => {
+  const fixture = await setup();
+  const { scope, conversationId, controls, replies, ownership } = fixture;
+  await replies.sendReply(scope, { conversationId, text: "Já vejo para você" });
+  await controls.resolve(scope, conversationId);
+
+  await failDelivery(fixture);
+
+  expect(await ownership()).toEqual({ owner: "bot", handoffReason: null, waiting: false });
+  expect(await handoffAlerts(fixture)).toEqual([]);
+});
+
+test("a Member's app reply filed while the failed Bot reply awaited its wamid keeps app_reply", async () => {
+  const fixture = await setup();
+  fixture.sender.beforeAnswering(async (wamid) => {
+    await appEcho(fixture);
+    await failDelivery(fixture, wamid);
+  });
+
+  await answerContact(fixture);
+
+  expect(await fixture.ownership()).toEqual({
+    owner: "team",
+    handoffReason: "app_reply",
+    waiting: true,
+  });
+  expect(await handoffAlerts(fixture)).toEqual([]);
+});
+
+test("an unavailability notice Meta could not deliver is sent by the next outage", async () => {
+  const fixture = await setup();
+  const { sender, receive } = fixture;
+  await failModel(fixture);
+  await failDelivery(fixture);
+
+  await receive("Alô?");
+  await failModel(fixture);
+
+  expect(sender.sent.map(({ text }) => text)).toEqual([unavailableNotice, unavailableNotice]);
+});
+
+test("an earlier reply's late failure does not send a delivered unavailability notice again", async () => {
+  const fixture = await setup();
+  const { sender, receive } = fixture;
+  await answerContact(fixture);
+  await receive("E a barba?");
+  await failModel(fixture);
+  await failDelivery(fixture, "wamid.OUT1");
+
+  await receive("Alô?");
+  await failModel(fixture);
+
+  expect(sender.sent.map(({ text }) => text)).toEqual(["O corte custa R$ 80.", unavailableNotice]);
 });
 
 test("a Member's Handoff records that Member, and a Member's no-op Handoff records nothing", async () => {
