@@ -1145,10 +1145,10 @@ describe("current date and time", () => {
       await core().respond(turn);
 
       const [first, second] = model.requests;
-      expect(first.now).toBe(
+      expect(first.currentTime).toBe(
         "# Current date and time\nTuesday, 2026-03-10, 09:00 (São Paulo time)",
       );
-      expect(second.now).toBe(
+      expect(second.currentTime).toBe(
         "# Current date and time\nTuesday, 2026-03-10, 20:30 (São Paulo time)",
       );
       const prefix = ({ tools, instructions, knowledgeBase }: typeof first) =>
@@ -1167,7 +1167,7 @@ describe("current date and time", () => {
 
     await core().respond(turn);
 
-    expect(model.requests[0].now).toContain(`${expected} (São Paulo time)`);
+    expect(model.requests[0].currentTime).toContain(`${expected} (São Paulo time)`);
   });
 
   test("the policy limits it to the Business hours and Knowledge base, with no slot promised", async () => {

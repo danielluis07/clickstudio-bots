@@ -19,7 +19,7 @@ type Request = {
   instructions: string;
   knowledgeBase: string;
   contact: string;
-  now: string;
+  currentTime: string;
   messages: (
     | { role: "user"; text: string }
     | { role: "assistant"; text: string; toolCalls?: ToolCall[] }
@@ -122,7 +122,7 @@ export const createAiSdkModel = ({
           providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
         },
         // After the breakpoint: they differ per Contact and per turn.
-        ...[request.contact, request.now]
+        ...[request.contact, request.currentTime]
           .filter((content) => content)
           .map((content) => ({ role: "system" as const, content })),
       ],

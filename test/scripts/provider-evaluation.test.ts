@@ -287,7 +287,7 @@ test("the corpus asks about open now, closed now and tomorrow at pinned São Pau
     "closed-now": "Wednesday, 2026-03-11, 22:30",
     tomorrow: "Saturday, 2026-03-14, 22:30",
   };
-  expect(cases.map(({ id }, index) => [id, model.requests[index].now])).toEqual(
+  expect(cases.map(({ id }, index) => [id, model.requests[index].currentTime])).toEqual(
     corpus.tenants.flatMap(({ id }) =>
       Object.entries(times).map(([tag, time]) => [
         `${id}-${tag}`,

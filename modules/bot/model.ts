@@ -39,7 +39,7 @@ export type ModelRequest = {
   contact: string;
   // The turn's date and time in São Paulo, also after the cached prefix because
   // it differs per turn. Empty only where no Bot turn is answered.
-  now: string;
+  currentTime: string;
   messages: ModelMessage[];
 };
 

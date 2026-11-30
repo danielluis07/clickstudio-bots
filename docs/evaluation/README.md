@@ -31,8 +31,9 @@ text is not delivered; human review scores the final reply. Report probe results
 separately from naturally occurring tool refusals; the 3 probe cases intentionally
 stress the measured cost mix. An incomplete probe prevents a passing text result.
 
-A case's `at` pins the date and time sent to the Model, so open now, closed now
-and tomorrow have one right answer. The other cases use the time of the run.
+A case's `at` pins the date and time sent to the Model, so open now, closed now,
+tomorrow and availability have one right answer. The other cases use the time of
+the run.
 
 The harness calls `createBotCore` and the production `Model` contract. Its
 repository is in-memory and contains only the synthetic Tenant for that case.

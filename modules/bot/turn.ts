@@ -137,7 +137,7 @@ export const createBotCore = ({
       instructions: renderInstructions(behaviour, capture, links),
       knowledgeBase: renderKnowledgeBase(knowledgeBase),
       contact: renderContactDetails(capture, details),
-      now: renderCurrentTime(now),
+      currentTime: renderCurrentTime(now),
       messages,
     };
     const usage: TurnTokens = { ...noTokens };

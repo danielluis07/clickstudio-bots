@@ -79,12 +79,12 @@ turn's `Clock`, so it can answer "vocês estão abertos agora?" or "abre amanhã
 Tuesday, 2026-03-10, 09:00 (São Paulo time)
 ```
 
-It is `ModelRequest.now`, sent whether [Contact capture](contact-capture.md) is
+It is `ModelRequest.currentTime`, sent whether [Contact capture](contact-capture.md) is
 on or off. It follows the Contact details, after the prompt-cache breakpoint, so
 the tools, instructions and Knowledge base stay byte-identical between turns and
 the cache still hits. Every Model request of a turn carries the same time; a
 retried job reads it again. The policy tells the Model to use it only with the
-opening hours and the Knowledge base, and never to promise a slot. "Testar Bot"
+Business hours and the Knowledge base, and never to promise a slot. "Testar Bot"
 runs the same core, so it gets the block too.
 
 ### Bursts of messages
