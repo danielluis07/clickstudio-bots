@@ -610,6 +610,8 @@ describe("provider failures", () => {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       toolRoundTrips: 1,
+      cutOffReplies: 0,
+      overlongReplies: 0,
     });
   });
 
@@ -766,6 +768,8 @@ describe("turn tokens", () => {
         cacheReadTokens: 9000,
         cacheWriteTokens: 9000,
         toolRoundTrips: 1,
+        cutOffReplies: 0,
+        overlongReplies: 0,
       },
     });
   });

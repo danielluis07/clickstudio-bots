@@ -29,6 +29,8 @@ export const recordBotTurn = async (db: Database, scope: ChannelRoute, record: B
     cacheReadTokens: record.tokens?.cacheReadTokens ?? 0,
     cacheWriteTokens: record.tokens?.cacheWriteTokens ?? 0,
     toolRoundTrips: record.tokens?.toolRoundTrips ?? 0,
+    cutOffReplies: record.tokens?.cutOffReplies ?? 0,
+    overlongReplies: record.tokens?.overlongReplies ?? 0,
     durationMs: Math.max(0, Math.round(record.durationMs)),
     modelDurationMs:
       record.modelDurationMs === undefined ? null : Math.max(0, Math.round(record.modelDurationMs)),

@@ -193,6 +193,34 @@ without alerting, so the next delivery's gate hands off. The monthly accounting 
 [Bot reply allowance](bot-reply-allowance.md). Sandbox counters remain separate
 from production.
 
+## Reply length
+
+Issue: [#304](https://github.com/danielluis07/clickstudio-bots/issues/304).
+
+A Model response that stopped at `maxOutputTokens` (`ModelResponse.cutOff`) is
+never sent as it is, and no reply is longer than WhatsApp's 4,096 characters,
+any added notice included:
+
+- **A plain answer.** The core asks the Model once for a complete, shorter reply.
+  This shares the turn's one correction with refused tool calls, so a turn makes
+  no more Model requests than before. If the correction was already used, or
+  the new reply cannot be sent either, the turn hands off as **Bot indisponível**.
+  Text is never cut: the part left out could change what came before it.
+- **A Handoff or a details request.** Only the platform's notice or request is
+  sent, with no extra Model request, when the answer before it was cut off or
+  does not fit with it. The team answers the rest.
+
+Details captured in such a response are saved. A link selected in a cut-off one
+is sent only if the Model selects it again, unless it also hands off.
+
+Meta documents "4096 characters" without defining a character. The core counts
+UTF-16 units, as the inbox composer does: never fewer than code points or
+visible characters. The limit is in `modules/bot/reply-length.ts`.
+
+`cut_off_replies` counts every response that stopped at the output limit, so it
+shows whether `maxOutputTokens` fits. `overlong_replies` counts complete ones
+that did not fit in a WhatsApp message.
+
 ## Turn records
 
 Issue: [#137](https://github.com/danielluis07/clickstudio-bots/issues/137).
@@ -200,7 +228,8 @@ Issue: [#137](https://github.com/danielluis07/clickstudio-bots/issues/137).
 Every live turn that completes writes one `bot_turn_record` row under its
 Tenant: when it finished, how it ended (`sent`, `skipped` or `handoff`), the
 Handoff reason, the Model's input, output, cache-read and cache-write tokens,
-tool round trips, the turn's duration in milliseconds and how much of it was
+tool round trips, how many replies were [cut off or too long](#reply-length)
+(`cut_off_replies`, `overlong_replies`), the turn's duration in milliseconds and how much of it was
 spent waiting on the Model (`model_duration_ms`, including a call that timed
 out; null when the turn never called the Model). A Model-requested
 Handoff that also sends a reply is recorded as `handoff`. A skip before the

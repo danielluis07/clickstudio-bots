@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "429b5939-72ac-4218-af85-4e949e78e561",
+  "prevIds": [
+    "e504c987-fee2-44fa-932d-abb5899b498a"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "bot_turn_record",
+        "cut_off_replies"
+      ],
+      "writes": [
+        "s|col|public.bot_turn_record.cut_off_replies",
+        "n|col|public.bot_turn_record.cut_off_replies",
+        "e|col|public.bot_turn_record.cut_off_replies"
+      ],
+      "reads": [
+        "n|tbl|public.bot_turn_record",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "bot_turn_record",
+        "overlong_replies"
+      ],
+      "writes": [
+        "s|col|public.bot_turn_record.overlong_replies",
+        "n|col|public.bot_turn_record.overlong_replies",
+        "e|col|public.bot_turn_record.overlong_replies"
+      ],
+      "reads": [
+        "n|tbl|public.bot_turn_record",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "bot_turn_record",
+        "name": "cut_off_replies",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "bot_turn_record",
+        "name": "overlong_replies",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

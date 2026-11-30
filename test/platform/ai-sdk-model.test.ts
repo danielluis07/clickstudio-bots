@@ -149,8 +149,24 @@ describe("AI SDK model", () => {
         { id: "call-2", name: "send_payment", input: {} },
         { id: "call-3", name: "handoff", input: "not json" },
       ],
+      cutOff: false,
       usage: { inputTokens: 60, outputTokens: 20, cacheReadTokens: 9_000, cacheWriteTokens: 40 },
     });
+  });
+
+  test.each([
+    ["length", true],
+    ["stop", false],
+    ["tool-calls", false],
+  ] as const)("a response that finished with %s reports cutOff %p", async (unified, cutOff) => {
+    const provider = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        ...generated([{ type: "text", text: "O corte custa" }]),
+        finishReason: { unified, raw: undefined },
+      }),
+    });
+
+    expect(await createAiSdkModel({ model: provider }).generate(request)).toMatchObject({ cutOff });
   });
 
   test("a provider error rejects after one attempt", async () => {

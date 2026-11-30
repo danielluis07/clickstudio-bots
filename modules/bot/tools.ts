@@ -8,6 +8,7 @@ import {
   type LinkSettings,
 } from "@/modules/bot/links";
 import type { ModelTool, ModelToolCall, ModelToolRefusal } from "@/modules/bot/model";
+import { whatsAppTextLimit } from "@/modules/bot/reply-length";
 import type { ContactDetails, ConversationHandoffReason } from "@/modules/conversations";
 
 export const captureToolName = "capture_contact_details";
@@ -122,7 +123,7 @@ export const checkToolCalls = (
   const selectedLinks = availableLinks(links).filter(({ id }) => selected.has(id));
   // Keep complete URLs and reserve 256 characters for a Handoff or required-detail
   // notice within WhatsApp's 4,096-character text limit. Refuse before any capture.
-  if (selectedLinks.length && configuredLinkReply(selectedLinks).length > 4096 - 256) {
+  if (selectedLinks.length && configuredLinkReply(selectedLinks).length > whatsAppTextLimit - 256) {
     for (const item of checked) {
       if (item.call.name === linkToolName)
         item.error = "Selected links exceed the reply length limit. Select fewer links.";

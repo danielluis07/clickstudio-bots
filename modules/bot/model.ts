@@ -54,6 +54,8 @@ export type ModelUsage = {
 export type ModelResponse = {
   text: string;
   toolCalls: ModelToolCall[];
+  // It stopped at the output limit, so its text or calls may be incomplete.
+  cutOff: boolean;
   usage: ModelUsage;
 };
 

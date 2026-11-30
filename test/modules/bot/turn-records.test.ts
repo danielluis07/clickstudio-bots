@@ -104,8 +104,29 @@ test("a sent reply records its outcome, tokens and duration under its Tenant", a
       cacheReadTokens: 900,
       cacheWriteTokens: 40,
       toolRoundTrips: 0,
+      cutOffReplies: 0,
+      overlongReplies: 0,
       durationMs: 1500,
       modelDurationMs: 1500,
+    },
+  ]);
+});
+
+test("a cut-off and an overlong reply are recorded, and neither is sent", async () => {
+  const { model, worker, conversationId, whatsapp } = await setup();
+  model.script({ text: "O corte custa", cutOff: true }, { text: "a".repeat(4_097) });
+
+  expect(await worker.run(conversationId)).toBe("sent");
+
+  expect(whatsapp.sent.map(({ text }) => text)).toEqual([
+    "No momento não consigo responder, vou chamar alguém da equipe.",
+  ]);
+  expect(await records()).toMatchObject([
+    {
+      outcome: "handoff",
+      handoffReason: "bot_unavailable",
+      cutOffReplies: 1,
+      overlongReplies: 1,
     },
   ]);
 });

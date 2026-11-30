@@ -22,9 +22,11 @@ import {
   renderKnowledgeBase,
 } from "@/modules/bot/prompt";
 import type { BotRepository, BotTurn } from "@/modules/bot/repository";
+import { fitsWhatsApp, shorterReplyRequest } from "@/modules/bot/reply-length";
 import {
   checkToolCalls,
   handoffReply,
+  linkToolName,
   modelTools,
   type HandoffReason,
   type ModelHandoffReason,
@@ -37,6 +39,10 @@ import { RetryableError } from "@/platform/retryable";
 export type TurnTokens = ModelUsage & {
   // Requests that returned tool results to the model.
   toolRoundTrips: number;
+  // Responses that stopped at the output limit, so their text was not used.
+  cutOffReplies: number;
+  // Complete responses whose text was too long to send.
+  overlongReplies: number;
 };
 
 // A Handoff's reply tells the Contact the team will answer; with a mixed
@@ -61,6 +67,8 @@ const noTokens: TurnTokens = {
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   toolRoundTrips: 0,
+  cutOffReplies: 0,
+  overlongReplies: 0,
 };
 
 // Separates what a turn decided from what it cost, for callers that show or
@@ -144,11 +152,14 @@ export const createBotCore = ({
     const generate = async (messages: ModelMessage[]) => {
       const response = await model.generate({ ...request, messages });
       for (const key of tokenKeys) usage[key] += response.usage[key];
+      if (response.cutOff) usage.cutOffReplies += 1;
       return response;
     };
 
     const decide = async (): Promise<Decision> => {
       let messages = request.messages;
+      // One corrective retry a turn, for refused calls or for a reply that
+      // cannot be sent, so the job's time limit still holds.
       let retried = false;
       let continued = false;
       // The Contact's details as saved, with what this turn captured.
@@ -166,6 +177,22 @@ export const createBotCore = ({
           { role: "tool", results },
         ];
       };
+      const askShorter = () => {
+        messages = [...messages, { role: "user", text: shorterReplyRequest }];
+      };
+      // The answer is left out when it does not fit with the notice: the
+      // notice alone is complete, and the team answers the rest.
+      const withNotice = (answered: string, compose: (answered: string) => string) => {
+        const full = compose(answered);
+        if (fitsWhatsApp(full)) return full;
+        usage.overlongReplies += 1;
+        return compose("");
+      };
+      const handOff = (reason: ModelHandoffReason, answered: string): Decision => ({
+        kind: "handoff",
+        reason,
+        reply: withNotice(answered, (text) => handoffReply(reason, text)),
+      });
       for (;;) {
         const response = await generate(messages);
         const checked = checkToolCalls(response.toolCalls, capture, links);
@@ -175,29 +202,51 @@ export const createBotCore = ({
           // One retry: the model sees why its calls were refused.
           retried = true;
           roundTrip(response, checked.errors);
+          if (response.cutOff) askShorter();
           continue;
         }
         if (checked.captured) {
           await repository.saveContactDetails(turn, checked.captured);
           Object.assign(known, checked.captured);
         }
-        const reply = checked.links.length
-          ? configuredLinkReply(checked.links)
-          : response.text.trim();
+        // Text that was cut off is never used, not even before a notice: what
+        // is missing may change what came before it.
+        const text = response.cutOff ? "" : response.text.trim();
+        const reply = checked.links.length ? configuredLinkReply(checked.links) : text;
         // Required details are asked for once. The Contact has now answered
         // the request, so the Handoff it put off goes ahead with whatever they
         // gave, whether or not the model hands off again.
-        if (pendingHandoff) return handoff(pendingHandoff, reply);
+        if (pendingHandoff) return handOff(pendingHandoff, reply);
         if (checked.handoff) {
           const { reason } = checked.handoff;
           const missing = missingRequired(capture, known);
           if (missing.length)
             return {
               kind: "answer",
-              reply: detailsRequest(missing, reply),
+              reply: withNotice(reply, (text) => detailsRequest(missing, text)),
               pendingHandoff: reason,
             };
-          return handoff(reason, reply);
+          return handOff(reason, reply);
+        }
+        const overlong = !fitsWhatsApp(reply);
+        if (overlong) usage.overlongReplies += 1;
+        // Cut off, it may also have lost a Handoff, even beside a valid link.
+        if (response.cutOff || overlong) {
+          if (retried) return handoff("bot_unavailable");
+          retried = true;
+          if (response.toolCalls.length)
+            roundTrip(
+              response,
+              response.toolCalls.map(({ id, name }) => ({
+                callId: id,
+                name,
+                output: name === linkToolName ? "Not sent. Call again to send it." : "Saved.",
+              })),
+            );
+          else if (response.text.trim())
+            messages = [...messages, { role: "assistant", text: response.text.trim() }];
+          askShorter();
+          continue;
         }
         if (reply) return { kind: "answer", reply };
         // A capture alone gets one chance to write the reply it left out.

@@ -148,6 +148,7 @@ export const createAiSdkModel = ({
         name: call.toolName,
         input: call.input,
       })),
+      cutOff: result.finishReason === "length",
       usage: {
         inputTokens:
           inputTokenDetails.noCacheTokens ??
