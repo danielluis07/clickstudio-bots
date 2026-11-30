@@ -43,7 +43,7 @@ waiting list when that happened ([ADR 0013](adr/0013-contacts-known-by-phone-and
 
 | Reason | Shown as | Cause |
 | --- | --- | --- |
-| `no_answer` | O Bot não soube responder | Model Handoff |
+| `no_answer` | O Bot não soube responder | Model Handoff, media the Bot cannot read, or [too much to answer](live-bot.md#how-much-a-turn-answers) |
 | `contact_request` | O contato pediu atendimento | Model Handoff |
 | `handoff_topic` | Regra do negócio | Model Handoff |
 | `bot_unavailable` | Bot indisponível | Provider, sender or uncertain send failure |
@@ -189,7 +189,8 @@ The quiet-window return settles the backlog the same way.
 The return on the Contact's next message is the exception. No Member acted
 during the Handoff, so nobody answered its backlog, and the Bot's next turn
 answers every Contact message still unanswered, including the one that
-returned the Conversation. A failed send or the Model's unavailability notice
+returned the Conversation, within
+[what a turn answers](live-bot.md#how-much-a-turn-answers). A failed send or the Model's unavailability notice
 already covered the messages of the turn that handed off; a turn the reply
 gate handed off before reserving left them unanswered, and they are answered
 now.
@@ -282,6 +283,7 @@ It also records one [Handoff event](#handoff-events) in the same transaction.
 | Contact message: an audio, or media with no caption | `no_answer` | `recordInboundMessage`, `inbound.ts` |
 | The Bot's turn: the Model hands off, or its unavailability notice | `no_answer`, `contact_request`, `handoff_topic`, `bot_unavailable` | `reserve`, `bot-reservation.ts`, in the reservation that stores the notice, or that withholds a repeated unavailability notice |
 | The Bot's turn: the reply gate, under the turn's lease | `allowance_exhausted`, `contact_cap_reached`, `bot_unavailable` | `handOff` on `LiveBotTurn` (`handOffAndNotify` with the lease token), `bot-turns.ts` |
+| The Bot's turn: [too much to answer](live-bot.md#how-much-a-turn-answers), without the Model | `no_answer`, or the reason put off to ask for details | `reserve`, `bot-reservation.ts`, in the reservation that stores the notice |
 | The Bot's turn: a failed send, or a pending reply left without a wamid by an earlier turn | `bot_unavailable` | `failPending`, `bot-reservation.ts` |
 | Meta: a `failed` status for a Bot reply | `reply_undelivered` | `handOffUndelivered`, `undelivered.ts`, from `recordMessageStatus`, or from `recordSentWamid` when the status arrived before the wamid was stored |
 | The sweep: a pending reply stranded by an expired lease | `bot_unavailable` | `failPending` from `recoverStaleBotTurns`, `bot-recovery.ts` |
@@ -292,8 +294,9 @@ with the team. The one exception: a Member's Handoff (`claimed`,
 `dashboard_reply`, `app_reply`) sets `resume_on_contact_message` false, moving
 **Team, returns on the Contact's message** to **Team**.
 
-A Handoff settles no Contact message. Those a live turn answered were settled
-by its reservation. The rest stay unanswered until a return decides.
+A Handoff settles no Contact message. Those a live turn answered, or left to
+the team as too much to answer, were settled by its reservation, with any older
+than a service window. The rest stay unanswered until a return decides.
 
 ### Returns to the Bot
 
@@ -304,7 +307,7 @@ Each one calls `resume`. All four set `owner` to `bot` and
 | --- | --- | --- | --- | --- | --- |
 | Member command: **Devolver ao Bot**, one or many | any state | `returnToBot`, `bulkReturnToBot`, `handoff.ts` | unchanged | now | settled for the Bot, if it was with the team |
 | Member command: **Resolvida** | any state | `resolve`, `handoff.ts` | null, false | now | settled for the Bot, if it was with the team |
-| Contact message: the first delivery of a new message | **Team, returns on the Contact's message** only | `resumeOnContactMessage` from `recordInboundMessage`, `inbound.ts` | unchanged | unchanged | left for the Bot, which answers them all |
+| Contact message: the first delivery of a new message | **Team, returns on the Contact's message** only | `resumeOnContactMessage` from `recordInboundMessage`, `inbound.ts` | unchanged | unchanged | left for the Bot, which answers those of the last 24 hours |
 | The sweep: no message from either side for 24 hours | **Team** or **Team, returns on the Contact's message** | `returnQuietHandoffs`, `handoff.ts` | unchanged | unchanged | settled for the Bot |
 
 So **Devolver ao Bot** and the two automatic returns lead to **Bot, waiting**,

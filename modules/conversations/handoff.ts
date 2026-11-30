@@ -4,7 +4,7 @@ import { botReturnEvent, conversation, handoffEvent, message } from "@/db/schema
 import { raiseHandoffAlerts } from "@/modules/conversations/alerts";
 import { contactReachable } from "@/modules/conversations/bot-eligibility";
 import { lockConversation } from "@/modules/conversations/conversation-lock";
-import { serviceWindowHours } from "@/modules/conversations/repository";
+import { serviceWindowCutoff } from "@/modules/conversations/repository";
 import { recordMemberActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
 import { notifyAlerts, notifyInbox, type AlertPing, type Notifier } from "@/platform/notifier";
@@ -293,7 +293,7 @@ export const returnQuietHandoffs = async ({
   clock: Clock;
   notifier: Notifier;
 }) => {
-  const quietSince = new Date(clock.now().getTime() - serviceWindowHours * 60 * 60 * 1000);
+  const quietSince = serviceWindowCutoff(clock.now());
   const quiet = and(eq(conversation.owner, "team"), lte(conversation.lastMessageAt, quietSince));
   const candidates = await db
     .select({ id: conversation.id, tenantId: conversation.tenantId })

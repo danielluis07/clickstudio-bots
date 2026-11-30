@@ -77,7 +77,7 @@ Member's, such as **Assumir** or a reply), by **Resolvida** and by
 `bot_unavailable`, and one Meta later reports as undelivered as
 `reply_undelivered`. Both clear it too.
 
-These are the uncertain cases, each covered by a core test:
+These are the uncertain cases, each covered by a core or live test:
 
 - **The Contact does not answer the request.** The Bot asks once; this
   ask-once rule was approved during review of #58. The next message completes
@@ -88,6 +88,9 @@ These are the uncertain cases, each covered by a core test:
   as usual, and a new Handoff asks again for what is still missing.
 - **The model gives another reason** on the next message. The Handoff keeps
   the stored reason: it completes the one the Bot promised.
+- **The next message is [too much to answer](live-bot.md#how-much-a-turn-answers)**,
+  alone or with others. The Handoff keeps the stored reason, with that case's
+  own notice. The Model is not called, so no details are captured from it.
 - **The Model fails** on the next message. The Handoff is `bot_unavailable`,
   as for any provider failure; the Conversation still reaches the waiting
   list.

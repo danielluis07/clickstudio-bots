@@ -22,12 +22,16 @@ export type ModelHandoffReason = (typeof modelHandoffReasons)[number];
 export type HandoffReason =
   ModelHandoffReason | Extract<ConversationHandoffReason, "bot_unavailable">;
 
+// Says only that the team will reply, whatever the reason.
+export const teamWillReplyNotice =
+  "Vou passar seu atendimento para a equipe, que responderá em breve.";
+
 // Every Handoff reply ends with one of these, so the Contact always learns
 // the team will reply, whatever the model wrote.
 const handoffNotices: Record<HandoffReason, string> = {
   no_answer: "Não tenho essa informação, vou chamar alguém da equipe.",
   contact_request: "Certo, vou chamar alguém da equipe para continuar o atendimento.",
-  handoff_topic: "Vou passar seu atendimento para a equipe, que responderá em breve.",
+  handoff_topic: teamWillReplyNotice,
   bot_unavailable: "No momento não consigo responder, vou chamar alguém da equipe.",
 };
 

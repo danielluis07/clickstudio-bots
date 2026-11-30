@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { Model, ModelRequest } from "@/modules/bot";
-import { createAiSdkModel } from "@/platform/ai-sdk-model";
+import { createAiSdkModel, defaultBotModelId } from "@/platform/ai-sdk-model";
 import { describeError } from "@/platform/diagnostics";
 import { RetryableError } from "@/platform/retryable";
 
@@ -124,6 +125,39 @@ describe("AI SDK model", () => {
       role: "tool",
       content: [{ type: "tool-result", output: { type: "text", value: "Saved." } }],
     });
+  });
+
+  // Why a message too old to answer carries its own mark (#302).
+  test("Anthropic gets consecutive Contact messages as one, each with its own text", async () => {
+    let body = "";
+    const provider = createAnthropic({
+      apiKey: "synthetic",
+      fetch: (async (_url: unknown, init?: RequestInit) => {
+        body = String(init?.body);
+        return new Response("{}", { status: 400 });
+      }) as unknown as typeof fetch,
+    });
+    const model: Model = createAiSdkModel({ model: provider(defaultBotModelId) });
+
+    await model
+      .generate({
+        ...request,
+        messages: [
+          { role: "user", text: "[Earlier message] Quanto custa?" },
+          { role: "user", text: "Vocês fazem barba?" },
+        ],
+      })
+      .catch(() => {});
+
+    expect(JSON.parse(body).messages).toMatchObject([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "[Earlier message] Quanto custa?" },
+          { type: "text", text: "Vocês fazem barba?" },
+        ],
+      },
+    ]);
   });
 
   test("returns text, every tool call as sent, and token usage split by cache", async () => {

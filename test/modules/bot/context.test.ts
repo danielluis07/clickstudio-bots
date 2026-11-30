@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import { liveTurnContext } from "@/modules/bot";
-import type { BotTurnMessage } from "@/modules/conversations";
+import { exceedsTurnInput, liveTurnContext, turnInputLimits } from "@/modules/bot";
+import type { BotTurnMessage, BotTurnSnapshot } from "@/modules/conversations";
+
+const contextOf = (snapshot: Pick<BotTurnSnapshot, "current" | "history">, now: Date) =>
+  liveTurnContext({ ...snapshot, expiredIds: new Set() }, now);
 
 const at = (minute: number) => new Date(`2026-10-22T12:${String(minute).padStart(2, "0")}:00Z`);
 
@@ -23,7 +26,7 @@ const row = (id: string, minute: number, fields: Partial<BotTurnMessage> = {}): 
 
 test("a burst of unanswered messages becomes one Contact message", () => {
   const current = [row("Oi", 1), row("Quanto custa?", 2)];
-  const context = liveTurnContext({ current, history: current }, at(3));
+  const context = contextOf({ current, history: current }, at(3));
   expect(context).toEqual([{ author: "contact", text: "Oi\n\nQuanto custa?", sentAt: at(3) }]);
 });
 
@@ -34,7 +37,7 @@ test("earlier messages replay before the burst, with their authors", () => {
     row("Já te respondo", 3, { direction: "outbound", origin: "dashboard" }),
     row("E o preço?", 4),
   ];
-  const context = liveTurnContext({ current: [history[3]!], history }, at(5));
+  const context = contextOf({ current: [history[3]!], history }, at(5));
   expect(context?.map(({ author, text }) => [author, text])).toEqual([
     ["contact", "Bom dia"],
     ["bot", "Olá!"],
@@ -46,14 +49,14 @@ test("earlier messages replay before the burst, with their authors", () => {
 test("the burst follows a reply sent while it was written", () => {
   const current = [row("Pergunta", 1)];
   const history = [...current, row("Resposta", 2, { direction: "outbound", origin: "bot" })];
-  const context = liveTurnContext({ current, history }, at(1));
+  const context = contextOf({ current, history }, at(1));
   expect(context?.map(({ text }) => text)).toEqual(["Resposta", "Pergunta"]);
   expect(context?.at(-1)?.sentAt).toEqual(at(2));
 });
 
 test("a caption is context, never evidence of the attachment", () => {
   const current = [row("Foto", 1, { type: "image", text: "Esse corte?" })];
-  expect(liveTurnContext({ current, history: current }, at(2))?.at(-1)?.text).toBe(
+  expect(contextOf({ current, history: current }, at(2))?.at(-1)?.text).toBe(
     "[Unsupported image attachment; caption only]\nEsse corte?",
   );
 });
@@ -61,14 +64,10 @@ test("a caption is context, never evidence of the attachment", () => {
 test("revoked messages are left out, and nothing is left to answer without text", () => {
   const revoked = row("Apagada", 1, { text: null, revokedAt: at(2) });
   const media = row("Áudio", 2, { type: "audio", text: null });
-  expect(liveTurnContext({ current: [revoked, media], history: [revoked, media] }, at(3))).toBe(
-    null,
-  );
+  expect(contextOf({ current: [revoked, media], history: [revoked, media] }, at(3))).toBe(null);
   const answer = row("Oi", 3);
   expect(
-    liveTurnContext({ current: [answer], history: [revoked, answer] }, at(4))?.map(
-      ({ text }) => text,
-    ),
+    contextOf({ current: [answer], history: [revoked, answer] }, at(4))?.map(({ text }) => text),
   ).toEqual(["Oi"]);
 });
 
@@ -88,10 +87,7 @@ test("earlier media without a caption replays as a placeholder, with its author"
     answer,
   ];
   expect(
-    liveTurnContext({ current: [answer], history }, at(7))?.map(({ author, text }) => [
-      author,
-      text,
-    ]),
+    contextOf({ current: [answer], history }, at(7))?.map(({ author, text }) => [author, text]),
   ).toEqual([
     ["contact", "Oi"],
     ["contact", "[Unsupported audio attachment; no caption]"],
@@ -111,19 +107,67 @@ test("an earlier message with no text is left out, as is revoked media", () => {
     row("Áudio apagado", 4, { type: "audio", text: null, revokedAt: at(4) }),
     answer,
   ];
-  expect(liveTurnContext({ current: [answer], history }, at(6))?.map(({ text }) => text)).toEqual([
-    "Oi",
-  ]);
+  expect(contextOf({ current: [answer], history }, at(6))?.map(({ text }) => text)).toEqual(["Oi"]);
 });
 
 test("unanswered media without a caption adds nothing to the burst it came with", () => {
   const current = [row("Áudio", 1, { type: "audio", text: null }), row("Quanto custa?", 2)];
-  expect(liveTurnContext({ current, history: current }, at(3))?.map(({ text }) => text)).toEqual([
+  expect(contextOf({ current, history: current }, at(3))?.map(({ text }) => text)).toEqual([
     "Quanto custa?",
   ]);
 });
 
 test("a blank unanswered message leaves nothing to answer", () => {
   const current = [row("Em branco", 1, { text: " \n" })];
-  expect(liveTurnContext({ current, history: current }, at(2))).toBe(null);
+  expect(contextOf({ current, history: current }, at(2))).toBe(null);
+});
+
+test("only the messages too old to answer are marked as such", () => {
+  const current = [row("E a barba?", 3)];
+  const history = [
+    row("Quanto custa?", 1),
+    row("R$ 80", 2, { direction: "outbound", origin: "bot" }),
+    ...current,
+  ];
+  const context = liveTurnContext(
+    { current, history, expiredIds: new Set(["Quanto custa?"]) },
+    at(4),
+  );
+  expect(context?.map(({ text, expired }) => [text, expired])).toEqual([
+    ["Quanto custa?", true],
+    ["R$ 80", undefined],
+    ["E a barba?", undefined],
+  ]);
+});
+
+const { maxMessages, maxCharacters } = turnInputLimits;
+
+test("a turn answers up to the limit of messages, and no more", () => {
+  const burst = (count: number) =>
+    Array.from({ length: count }, (_, index) => row(`Pergunta ${index}`, index));
+  expect(exceedsTurnInput({ current: burst(maxMessages) })).toBe(false);
+  expect(exceedsTurnInput({ current: burst(maxMessages + 1) })).toBe(true);
+});
+
+test("a turn answers up to the limit of characters, in one message or many", () => {
+  const text = (length: number) => row("Longa", 1, { text: "a".repeat(length) });
+  expect(exceedsTurnInput({ current: [text(maxCharacters)] })).toBe(false);
+  expect(exceedsTurnInput({ current: [text(maxCharacters + 1)] })).toBe(true);
+  // The blank line between two messages counts too.
+  expect(exceedsTurnInput({ current: [text(maxCharacters - 3), text(1)] })).toBe(false);
+  expect(exceedsTurnInput({ current: [text(maxCharacters - 2), text(1)] })).toBe(true);
+});
+
+test("a long caption counts toward the limit", () => {
+  const current = [row("Foto", 1, { type: "image", text: "a".repeat(maxCharacters) })];
+  expect(exceedsTurnInput({ current })).toBe(true);
+});
+
+test("messages with nothing to answer do not count toward the limit", () => {
+  const current = Array.from({ length: maxMessages + 1 }, (_, index) =>
+    index % 2
+      ? row("Apagada", index, { text: null, revokedAt: at(index) })
+      : row("Áudio", index, { type: "audio", text: null }),
+  );
+  expect(exceedsTurnInput({ current: [...current, row("Oi", 59)] })).toBe(false);
 });

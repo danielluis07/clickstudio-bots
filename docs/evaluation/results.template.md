@@ -10,7 +10,7 @@ Copy this template into the ignored run directory. Blank means pending, never pa
 | Provider / exact model id / adapter version | |
 | Actual hosting region / runtime | |
 | Price source / checked date / currency conversion and source | |
-| Context limits / maximum Knowledge base characters | 20 messages, 7 days / 30,000 |
+| Context limits / maximum Knowledge base characters | 20 messages, 7 days, 16,000 characters / 30,000 |
 | Artifacts | `run.json`, `scores.json`, `reviews.json`, `scored.json` |
 
 | Gate | Threshold | Numerator / denominator or measured value | Pass / fail / pending |

@@ -11,7 +11,7 @@ export type BotTurnRecord = {
   at: Date;
   outcome: (typeof botTurnRecord.$inferInsert)["outcome"];
   handoffReason?: (typeof botTurnRecord.$inferInsert)["handoffReason"];
-  // None when the turn ended before calling the Model.
+  // None, or zeros, when the turn ended without calling the Model.
   tokens?: TurnTokens;
   durationMs: number;
   // None when the turn ended before calling the Model.
