@@ -36,7 +36,7 @@ one table in ascending id.
 | 1 | wamid lock (`tenantId:wamid`) | advisory |
 | 2 | Tenant row (`organization`) | `for share` or `for update` |
 | 3 | Contact address lock (`contact:<sha256(tenantId:phone)>`) | advisory |
-| 4 | Rows owned by the Tenant, from owner to owned. Inbox side: Contact → Conversation → Message → Alert. Tenancy side: Channel, Invitation → User → Member → Alert preference, Knowledge entry, Subscription, Charge | row |
+| 4 | Rows owned by the Tenant, from owner to owned. Inbox side: Contact → Conversation → Message → Alert. Tenancy side: Channel, Invitation → User → Member → Alert preference, Knowledge entry, Subscription, Charge, Billing warning | row |
 | 5 | Reply usage row (`bot_reply_usage`, Tenant and month) | row |
 
 Why this order:
@@ -211,8 +211,17 @@ Tenant row (rank 2), and a conflict locks that one `subscription_charge` row
 Subscription since replaced updates its stored Charge with one `UPDATE`
 outside any transaction, locking that one `subscription_charge` row (rank 4)
 and nothing else.
-Tenant deletion cascades into `subscription` and `subscription_charge` under
-the Tenant row it already holds `for update`.
+A warning email (`modules/billing/warnings.ts`) is claimed with one `INSERT ...
+ON CONFLICT DO UPDATE` outside any transaction, before the mailer call, and
+marked sent with one `UPDATE` after it. The claim's foreign key takes
+`for key share` on the Tenant row (rank 2), and a conflict locks that one
+`billing_warning` row (rank 4). Of two first claims at once, the second waits on
+the unique key for the first statement and then skips it; no lower lock
+serialises them, and none is needed, since neither holds anything the other
+waits for. Each statement holds nothing else and ends at
+once. The row has no foreign key to the User.
+Tenant deletion cascades into `subscription`, `subscription_charge` and
+`billing_warning` under the Tenant row it already holds `for update`.
 
 ## Every lock
 
@@ -252,6 +261,7 @@ the Tenant row it already holds `for update`.
 | Bot lease | `conversation.bot_lease_token`, `bot_lease_until` | One Bot turn per Conversation, across the Model call and the send to Meta. Every write of the turn is fenced by the token: `reserve`, `consume`, `markSkipped` (`bot_skipped_at`, the inbox's "Bot digitando…" cutoff), and `handOff` with `leaseToken`. The ownership transitions it fences are listed under [The Bot lease](handoff.md#the-bot-lease). | `claim` in `bot-lease.ts` (one conditional `UPDATE`), renewed by `reserve` | `release` in `runBotTurn`'s `finally`; after a crash, `clearExpired` in `recoverStaleBotTurns` | `botLeaseMs`, 120 s, renewed at reservation |
 | Tenant lifecycle lease | `organization.lifecycle_token`, `lifecycle_lease_until` | One Meta subscribe or unsubscribe per Tenant at a time: cancellation, disconnection, reactivation and a Member's subscription. Retention skips a Tenant that holds one. | `claim` in `lifecycle.ts` and `claimSubscription`, both under the Tenant row lock | `release` in `lifecycle.ts`'s `finally`; `finishSubscription` or `finishCanceledSubscription` | `tenantOperationLeaseMs`, 120 s |
 | Reply warning lease | `bot_reply_usage.warning_claim_token`, `warning_lease_until` | Sending the 80% allowance email once per Tenant and month, across the call to the mailer. | `deliverWarning` in `allowance.ts` (one conditional `UPDATE`) | Same function, after the send succeeds or fails. An expired claim is retried by `retryWarnings`. | 60 s |
+| Billing warning lease | `billing_warning.lease_until` | Sending one billing warning email to one owner once, across the call to the mailer. It has no token: the only write after the send marks it sent, which is true whoever holds the lease. | `deliver` in `modules/billing/warnings.ts` (one upsert) | Never early. A sent row is never claimed again; an unsent one is retried by the sweep once the lease expires. | 60 s |
 
 If a cancellation finds a Member's subscription holding the lifecycle lease, it
 records `canceled_at` at once and leaves the lease alone. The subscription's
@@ -280,7 +290,8 @@ Model, the Meta Graph API, the mailer, QStash or the inbox notifier:
   database.
 
 A lease may span external calls. The expiry bounds it, and an expired holder's
-token no longer matches, so its later writes change nothing.
+token no longer matches, so its later writes change nothing. The billing
+warning lease is the one without a token (see its row above).
 
 The application's database role bounds the rest ([Database roles](../README.md#database-roles)):
 a statement that waits more than 5s for a lock fails (`lock_timeout`), and a

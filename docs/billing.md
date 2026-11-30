@@ -6,7 +6,8 @@ Issues: [#253](https://github.com/danielluis07/clickstudio-bots/issues/253) (par
 [#257](https://github.com/danielluis07/clickstudio-bots/issues/257) (subscribing),
 [#258](https://github.com/danielluis07/clickstudio-bots/issues/258) (failed charges, Grace period, reconciliation),
 [#259](https://github.com/danielluis07/clickstudio-bots/issues/259) (changing the card),
-[#260](https://github.com/danielluis07/clickstudio-bots/issues/260) (cancelling).
+[#260](https://github.com/danielluis07/clickstudio-bots/issues/260) (cancelling),
+[#262](https://github.com/danielluis07/clickstudio-bots/issues/262) (warnings).
 Decision: [ADR 0012](adr/0012-mercado-pago-subscriptions-with-card-payment-brick.md).
 Terms: `GLOSSARY.md` → Billing.
 
@@ -33,6 +34,7 @@ With the switch **off**:
   flow can be tried before launch. With no Trial counting down, such a
   Subscription is charged at once.
 - Mercado Pago's webhooks are still processed.
+- Owners get no warning emails.
 - `bun run billing:launch` refuses to run.
 - `/admin` shows no Trials, and extending one is refused.
 
@@ -340,6 +342,40 @@ A Tenant Suspended after its Grace period keeps an `authorized`
 Subscription with a Grace period until Mercado Pago cancels or pauses it,
 so it is re-read every run. That costs three Mercado Pago calls and no extra
 database work, and it is how a late retry with a lost webhook is found.
+
+## Warnings
+
+**Banner.** From 7 days before the Trial ends, every Member of a Tenant
+without an active Subscription sees "Seu teste termina em N dias" above the
+dashboard (`trialDaysLeft` in `billing.status`). Only the owner's links to
+the billing page. Once Suspended, the suspension banner replaces it.
+
+**Emails** (`modules/billing/warnings.ts`, texts in `warning-emails.ts`) go to
+every owner of the Tenant:
+
+| Email | Sent when | Event |
+| --- | --- | --- |
+| Trial ending | 3 days before the Trial end, without an active Subscription | the Trial end (an extension is a new event) |
+| Charge failed | A Grace period starts | the Grace period's end |
+| Suspended | The sweep Suspended the Tenant, in the last 3 days | when it was Suspended |
+
+What is due is read from the current state, again just before each email, so a warning that no longer
+applies (the owner subscribed, a retry succeeded) isn't sent. Canceled
+Tenants get none. A Subscription the owner cancelled with a paid period left
+gets no charge-failed email, and no Trial one if it paid past the Trial end. The sweep's `send-billing-warnings` task sends up to 50
+emails per run, starting none after 20 seconds, and a refused charge's notification also sends that Tenant's
+at once; if that fails, the notification is still applied and the sweep
+sends it later. With several failures, each kind stops at its first and the
+task is reported as `sweep_task_failed`.
+
+**At most once.** Each event's email to each owner is one `billing_warning`
+row, claimed with a 60-second lease before the send and marked sent after it.
+An interrupted or failed send is retried by later runs with the row's id as
+Resend's idempotency key. Resend remembers a key for 24 hours, so a row is
+retried only for 23 hours after its first try: if Resend is down for longer,
+that email is lost rather than possibly sent twice. It is also lost if the
+Tenant is renamed or the owner's address changes after a try Resend took:
+Resend refuses the same key with another email.
 
 ## Mercado Pago setup
 
