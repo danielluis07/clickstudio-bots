@@ -219,7 +219,8 @@ export const createBotReservation = (db: Database, scope: ChannelRoute, alerts?:
           .update(conversation)
           .set({
             lastMessageAt: sql`greatest(${conversation.lastMessageAt}, ${now.toISOString()}::timestamptz)`,
-            // Any other reply means the Model answered again.
+            // Any other reply means the Model answered again, or that the team
+            // took over a burst too large to answer.
             unavailableNoticeSent: handoffReason === "bot_unavailable",
             // Set by a details request. The turn after one always hands off,
             // so null here only restates what that Handoff already cleared.

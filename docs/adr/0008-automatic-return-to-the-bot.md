@@ -26,6 +26,7 @@ A Member acting on a `bot_unavailable` Handoff does not change its reason: a Han
 
 - Members still see an automatically returned Conversation under **Aguardando equipe** until someone marks it **Resolvida**.
 - A Member who stays silent in a Conversation for 24 hours loses it to the Bot. Replying, or the Contact writing, keeps it with the team for another window.
+- Since #302, a turn answers only the unanswered messages of the last 24 hours, and hands off a burst too large for it. The return on the Contact's message is bound by both ([How much a turn answers](../live-bot.md#how-much-a-turn-answers)).
 - A Member's app reply that never produces an echo (WhatsApp for Windows, WearOS) is invisible, as in the remaining race in `docs/handoff.md`. After a `bot_unavailable` Handoff, the Contact's next message would then return the Conversation to the Bot.
 - `bot_unavailable` Handoffs from before the migration have the flag false and return only after the quiet window.
 - The sweep's scan of team-owned Conversations uses a partial index on `last_message_at` where the owner is the team.

@@ -667,12 +667,42 @@ describe("Conversation context", () => {
     ];
     model.script({ text: "Oi!" });
 
-    await core({ context: { maxMessages: 2, maxAgeDays: 1 } }).respond(turn);
+    await core({ context: { maxMessages: 2, maxAgeDays: 1, maxCharacters: 100 } }).respond(turn);
 
     expect(model.requests[0].messages).toEqual([
       { role: "user", text: "Segunda" },
       { role: "user", text: "Terceira" },
     ]);
+  });
+
+  test("replays only the latest messages that fit the character limit, whole", async () => {
+    repository.messages = [
+      fromContact("curta", minutesAgo(4)),
+      fromContact("b".repeat(50), minutesAgo(3)),
+      fromContact("c".repeat(40), minutesAgo(2)),
+      fromContact("d".repeat(20), minutesAgo(1)),
+    ];
+    model.script({ text: "Certo." });
+
+    // "curta" alone would still fit, but no message between may be missing.
+    await core({ context: { maxMessages: 20, maxAgeDays: 7, maxCharacters: 80 } }).respond(turn);
+
+    expect(model.requests[0].messages).toEqual([
+      { role: "user", text: "c".repeat(40) },
+      { role: "user", text: "d".repeat(20) },
+    ]);
+  });
+
+  test("the message to answer stays, even alone over the character limit", async () => {
+    repository.messages = [
+      fromContact("Antes", minutesAgo(2)),
+      fromContact("d".repeat(200), minutesAgo(1)),
+    ];
+    model.script({ text: "Certo." });
+
+    await core({ context: { maxMessages: 20, maxAgeDays: 7, maxCharacters: 100 } }).respond(turn);
+
+    expect(model.requests[0].messages).toEqual([{ role: "user", text: "d".repeat(200) }]);
   });
 
   test("asks the repository for the capped window only", async () => {

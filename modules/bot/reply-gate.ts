@@ -52,7 +52,8 @@ export const createReplyGate = ({
   clock: Clock;
   allowance: BotAllowance;
 }) => ({
-  // `available`: whether the Model (beforeModel) or the sender (beforeSend) is.
+  // `available`: whether the turn has the Model, if it needs one (beforeModel),
+  // or the sender (beforeSend).
   async check(
     turn: { scope: ChannelRoute; conversationId: string },
     checkpoint: ReplyCheckpoint,

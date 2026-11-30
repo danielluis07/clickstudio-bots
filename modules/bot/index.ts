@@ -34,7 +34,12 @@ export {
   type ReplyDecision,
   type ReplyGate,
 } from "@/modules/bot/reply-gate";
-export { liveTurnContext, type ContextLimits } from "@/modules/bot/context";
+export {
+  exceedsTurnInput,
+  liveTurnContext,
+  turnInputLimits,
+  type ContextLimits,
+} from "@/modules/bot/context";
 export type {
   Model,
   ModelMessage,

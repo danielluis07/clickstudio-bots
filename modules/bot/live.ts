@@ -6,8 +6,22 @@ import { readBotConfiguration } from "@/modules/bot/configuration";
 import { recordBotReplyUsage } from "@/modules/bot/allowance";
 import { reserveContactReply } from "@/modules/bot/contact-cap";
 import { ReservationRaceError } from "@/modules/bot/reservation-race";
-import { liveTurnContext } from "@/modules/bot/context";
-import { createBotCore, RetryableTurnError, type TurnTokens } from "@/modules/bot/turn";
+import {
+  contextWindow,
+  defaultContextLimits,
+  exceedsTurnInput,
+  liveTurnContext,
+} from "@/modules/bot/context";
+import type { ContextMessage } from "@/modules/bot/repository";
+import { teamWillReplyNotice } from "@/modules/bot/tools";
+import {
+  bindingHandoff,
+  createBotCore,
+  noTokens,
+  RetryableTurnError,
+  type TurnOutcome,
+  type TurnTokens,
+} from "@/modules/bot/turn";
 import { createReplyGate, type BotAllowance, type ReplyDecision } from "@/modules/bot/reply-gate";
 import type { Model } from "@/modules/bot/model";
 import { recordBotTurn, type BotTurnRecord } from "@/modules/bot/turn-records";
@@ -55,6 +69,16 @@ const stillWriting = (
 // counting each attempt's Model timeout. The queue must allow at least this
 // many deliveries.
 export const botTurnAttempts = 3;
+
+// A burst too large for one turn goes to the team without asking the Model.
+// The Contact is told, and the Handoff shows the team every message. A Handoff
+// put off to ask for details goes ahead with its own reason.
+const tooMuchToAnswer = ({ pendingHandoff }: LiveBotTurn["snapshot"], now: Date): TurnOutcome => ({
+  kind: "handoff",
+  reason: bindingHandoff(pendingHandoff, contextWindow(now, defaultContextLimits)) ?? "no_answer",
+  reply: teamWillReplyNotice,
+  tokens: { ...noTokens },
+});
 
 // Milliseconds a turn waited on the Model; unset until its first call.
 type ModelTiming = { modelMs?: number };
@@ -127,12 +151,37 @@ export const createLiveBot = ({
       .catch(() => {});
   };
 
+  const askModel = (
+    turn: LiveBotTurn,
+    context: ContextMessage[],
+    liveModel: Model,
+    retryTransient: boolean,
+  ) => {
+    const { scope, conversationId } = turn;
+    indicateTyping(turn);
+    const core = createBotCore({
+      model: liveModel,
+      clock,
+      repository: {
+        getConfiguration: () => readBotConfiguration(db, scope),
+        getContactDetails: () => readConversationContactDetails(db, scope, conversationId),
+        // Stored as soon as captured: the Contact stated them whether or
+        // not this turn's reply is sent.
+        saveContactDetails: (_turn, details) =>
+          saveCapturedContactDetails({ db, route: scope, notifier, conversationId, details }),
+        listRecentMessages: async () => context,
+        getPendingHandoff: async () => turn.snapshot.pendingHandoff,
+      },
+    });
+    return core.respond(turn, { retryTransient });
+  };
+
   const decide = async (
     turn: LiveBotTurn,
     retryTransient: boolean,
     timing: ModelTiming,
   ): Promise<Ended> => {
-    const { scope, conversationId } = turn;
+    const { scope } = turn;
     // Leaves the Contact's messages unanswered on purpose, for now.
     const skip = async (tokens?: TurnTokens): Promise<Ended> => {
       await turn.skip();
@@ -147,30 +196,22 @@ export const createLiveBot = ({
       await turn.handOff(decision.reason);
       return { result: "handoff", handoffReason: decision.reason, tokens };
     };
+    // Everything unanswered is too old to answer: it waits for a newer message.
+    if (!turn.snapshot.current.length) return skip();
     const context = liveTurnContext(turn.snapshot, clock.now());
     if (!context) {
       await turn.consume();
       return { result: "skipped" };
     }
-    const beforeModel = await gate.check(turn, "beforeModel", model !== null);
+    const tooMuch = exceedsTurnInput(turn.snapshot);
+    // A burst too large to answer needs no Model.
+    const canDecide = tooMuch || model !== null;
+    const beforeModel = await gate.check(turn, "beforeModel", canDecide);
     if (beforeModel.kind !== "reply") return settle(beforeModel);
-    if (!model) return skip();
-    indicateTyping(turn);
-    const core = createBotCore({
-      model: timed(model, timing),
-      clock,
-      repository: {
-        getConfiguration: () => readBotConfiguration(db, scope),
-        getContactDetails: () => readConversationContactDetails(db, scope, conversationId),
-        // Stored as soon as captured: the Contact stated them whether or
-        // not this turn's reply is sent.
-        saveContactDetails: (_turn, details) =>
-          saveCapturedContactDetails({ db, route: scope, notifier, conversationId, details }),
-        listRecentMessages: async () => context,
-        getPendingHandoff: async () => turn.snapshot.pendingHandoff,
-      },
-    });
-    const outcome = await core.respond(turn, { retryTransient });
+    let outcome: TurnOutcome;
+    if (tooMuch) outcome = tooMuchToAnswer(turn.snapshot, clock.now());
+    else if (model) outcome = await askModel(turn, context, timed(model, timing), retryTransient);
+    else return skip();
     if (outcome.kind === "nothing_to_answer") {
       await turn.consume();
       return { result: "skipped" };
@@ -202,7 +243,7 @@ export const createLiveBot = ({
     const sent = await send(scope, sender, { ...turn.recipient, text: outcome.reply });
     if (!sent) {
       await turn.fail();
-      // A Model-requested Handoff, already stored, keeps its reason.
+      // A Handoff reserved with the reply is already stored and keeps its reason.
       return { result: "handoff", handoffReason: handoffReason ?? "bot_unavailable", tokens };
     }
     const acknowledgedAt = clock.now();
@@ -243,7 +284,7 @@ export const createLiveBot = ({
       if (error instanceof RetryableTurnError) await record("retried", { tokens: error.tokens });
       throw error;
     });
-    // A Model-requested Handoff may also send a reply; it still counts as a Handoff.
+    // A Handoff may also send a reply; it still counts as a Handoff.
     await record(ended.handoffReason ? "handoff" : ended.result, ended);
     return ended.result;
   };

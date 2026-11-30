@@ -64,9 +64,10 @@ expiry. A competing job gets HTTP 503 so QStash retries after a crashed holder.
 A short repeatable-read transaction snapshots unanswered message ids and context;
 Model and Meta calls run after it commits. Late messages get a follow-up job after
 release. The snapshot's last Contact message is the unique answered-message key.
-All unanswered texts are grouped into the current Contact turn, independently
-of the core's bounded historical replay. A burst cannot silently mark questions
-answered when they were omitted from the Model input.
+The unanswered texts of the last 24 hours are grouped into the current Contact
+turn, independently of the core's bounded historical replay. A burst cannot
+silently mark questions answered when they were omitted from the Model input:
+one that is [too large for a turn](#how-much-a-turn-answers) goes to the team.
 
 ### Current date and time
 
@@ -102,6 +103,46 @@ to the second, so a job never waits on its own message. If the later job is
 lost, the sweep recovers the burst at its next run after two minutes. Sweep jobs are not delayed.
 The values are `burstWait` in `modules/bot/live.ts`.
 
+### How much a turn answers
+
+Issue: [#302](https://github.com/danielluis07/clickstudio-bots/issues/302).
+
+Messages that arrive while the Bot is not activated, is paused, is outside its
+Schedule, or while the Tenant is Suspended stay unanswered on purpose. The next
+turn bounds what it makes of them:
+
+- **Age.** A turn answers the unanswered messages of the last 24 hours, the
+  service window (`serviceWindowCutoff`). Older ones are only history. While the
+  replay limits allow, the Model sees them marked `[Earlier message]`, which the
+  policy tells it not to answer or hand off for unless the Contact asks again.
+  The mark is needed because the provider joins consecutive Contact messages
+  into one. Only the reservation of the turn's reply settles them, as the quiet
+  return does with a Handoff's backlog. They stay in the thread, with no Handoff,
+  no Alert and no word to the Contact. Any turn that reserves no reply leaves
+  them unanswered, and so does one that consumes newer messages with nothing to
+  answer. A turn with only old messages skips: they wait for a newer one.
+  Activating, resuming or lifting a suspension settles nothing.
+- **Size.** Up to 20 messages with text and 8,000 characters, counted in UTF-16
+  units over the joined text (`turnInputLimits` in `modules/bot/context.ts`).
+  Media without a caption and revoked messages do not count. Over either limit,
+  the Model is not called: the turn hands off as **O Bot não soube responder**
+  and sends "Vou passar seu atendimento para a equipe, que responderá em
+  breve.". The reservation marks every message answered. The Handoff's Alert and
+  the waiting list are how the team sees them. The notice is a Bot reply: it
+  passes the same gate, reservation and send, and counts toward the allowance.
+  It needs no Model, so an unavailable one does not change the outcome, and
+  required Contact details are not asked for. A Handoff
+  [already put off](contact-capture.md#required-details-before-a-handoff) to ask
+  for them keeps its own reason.
+- **Replay.** The core replays at most 20 messages, 7 days and 16,000 characters
+  (`defaultContextLimits`), the messages to answer included. The character limit
+  is needed because a message that was too large to answer is history in the
+  next turn. The replay keeps the latest messages that fit, whole and with none
+  missing between them.
+
+The age limit also applies to the [burst wait](#bursts-of-messages), so an old
+message does not cut a new burst short.
+
 ## Reply gate
 
 Whether the Bot may send its next reply is decided in one place,
@@ -110,7 +151,8 @@ and writes nothing. A live turn asks it at three checkpoints:
 
 - `enqueue`: eligibility only. An exhausted allowance still enqueues a turn, so
   that turn can hand off.
-- `beforeModel`: everything, with whether a Model is configured.
+- `beforeModel`: everything, with whether a Model is configured, unless the
+  turn needs none.
 - `beforeSend`: everything again after generation, with whether a sender is
   available. Any change made during the Model call is seen here.
 
@@ -136,7 +178,7 @@ the service window. It uses the same SQL predicates as the gate
 `modules/conversations/repository.ts`, which the dashboard shares), so the two
 cannot disagree.
 It inserts a pending Bot message and marks the snapshot's Contact messages
-covered before calling Meta. A Model-requested Handoff is persisted in that same
+covered before calling Meta. A Handoff that sends a reply is persisted in that same
 reservation, so a crash after sending cannot lose the ownership change.
 Success records the wamid and delivery status in one transaction,
 reconciling an own echo that arrived first. Member Handoffs, resumption and the
@@ -231,7 +273,7 @@ Handoff reason, the Model's input, output, cache-read and cache-write tokens,
 tool round trips, how many replies were [cut off or too long](#reply-length)
 (`cut_off_replies`, `overlong_replies`), the turn's duration in milliseconds and how much of it was
 spent waiting on the Model (`model_duration_ms`, including a call that timed
-out; null when the turn never called the Model). A Model-requested
+out; null when the turn never called the Model). A
 Handoff that also sends a reply is recorded as `handoff`. A skip before the
 Model records zero tokens. The row holds counts and codes only, never message
 text, names or phone numbers. An attempt its job retries after a
