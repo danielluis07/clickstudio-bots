@@ -116,13 +116,15 @@ export const subscriptionCharge = pgTable(
   (t) => [index("subscription_charge_tenant_charged_at_idx").on(t.tenantId, t.chargedAt)],
 );
 
-// How many sweep runs in a row ran out of time for Mercado Pago, in its one
-// row (#297).
+// What one sweep run tells the next about its time for Mercado Pago, in its one
+// row (#297): how many runs in a row ran out of it, and the task that got
+// nothing done, which starts the next run.
 export const billingSweep = pgTable(
   "billing_sweep",
   {
     id: text("id").primaryKey().default("sweep"),
     spentRuns: integer("spent_runs").notNull(),
+    firstTask: text("first_task"),
   },
   (t) => [check("billing_sweep_single_row", sql`${t.id} = 'sweep'`)],
 );

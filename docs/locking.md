@@ -233,7 +233,8 @@ Changing the card (`changeCard`) also calls Mercado Pago first, then writes
 the `subscription` row's card with one `UPDATE` outside any transaction, then
 applies the returned state as a notification would.
 Cancelling (`cancelSubscription`, and `cancelForCanceledTenants` for canceled
-Tenants, which first writes `reconciled_at`) calls `disown`, then re-reads and applies the `preapproval` as a notification would, then
+Tenants, which first writes `reconciled_at`, and puts it back like
+reconciliation does) calls `disown`, then re-reads and applies the `preapproval` as a notification would, then
 writes the `subscription` row's `paid_until` with a single `UPDATE` outside any
 transaction, then calls Mercado Pago and applies the returned state. The canceled-Tenant query joins
 `organization` without locking it.

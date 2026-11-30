@@ -474,7 +474,7 @@ export const createAttempts = ({
       // A search that never answers doesn't keep the owner out for ever, nor
       // one that takes longer than the whole of a sweep's time. One that only
       // had what was left of it is tried again.
-      const cutShort = error instanceof OutOfTimeError && !error.first;
+      const cutShort = error instanceof OutOfTimeError && !error.hadWholeBudget;
       if (overdue && !cutShort) return giveUp();
       throw error;
     }

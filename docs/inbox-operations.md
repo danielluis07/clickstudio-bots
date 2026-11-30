@@ -353,8 +353,9 @@ the alerts matter most then. Each run:
    aren't cancelled yet, so one the cancel command couldn't cancel is
    retried. It stops at the first failed call.
    These three share 15 seconds for Mercado Pago, plus at most the 10-second
-   timeout of the last call, so the tasks below always run. What doesn't fit is
-   first in the next run. `check-billing-budget` then logs
+   timeout of the last call, so the tasks below always run. What doesn't fit
+   waits for the next run, and is first in it unless it took the whole 15
+   seconds. `check-billing-budget` then logs
    `billing_sweep_out_of_time` if they ran out, and reports it if the previous
    run did too or one of them reached none of its work. See
    [the budget](billing.md#the-sweeps-time-for-mercado-pago).

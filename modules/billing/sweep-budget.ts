@@ -6,72 +6,86 @@ import type { SubscriptionGateway } from "@/modules/billing/gateway";
 // well within the sweep's 60 seconds.
 const sweepBudgetMs = 15_000;
 
-// Until which share of the budget each task, in the order they run, starts
-// another item, so a task with slow work every run doesn't keep the ones after
-// it from theirs. An item already started may use all that is left.
-const startShare = {
-  "settle-subscription-attempts": 1 / 3,
-  "enforce-billing": 2 / 3,
-  "cancel-canceled-tenant-subscriptions": 1,
-};
+// The tasks that share it, in the order they run (`server/services.ts`).
+export const budgetedTasks = [
+  "settle-subscription-attempts",
+  "enforce-billing",
+  "cancel-canceled-tenant-subscriptions",
+] as const;
+export type BudgetedTask = (typeof budgetedTasks)[number];
 
-export type BudgetedTask = keyof typeof startShare;
+// What a task left for the next run. `reached` when it started any of its
+// items, and `served` unless it got nothing done and didn't have the whole
+// budget to do it.
+type LeftOut = { task: BudgetedTask; reached: boolean; served: boolean };
 
-// Thrown instead of calling Mercado Pago once the budget is spent. `first`
-// when it interrupted its task's first item of the run.
+// Thrown instead of calling Mercado Pago once the budget is spent.
+// `hadWholeBudget` when the item it interrupts was the run's first: more time
+// won't come.
 export class OutOfTimeError extends Error {
   override name = "OutOfTimeError";
-  constructor(readonly first: boolean) {
+  constructor(readonly hadWholeBudget: boolean) {
     super("The sweep's time for Mercado Pago is spent");
   }
 }
 
-// One sweep run's time for Mercado Pago (#297), counted from its first use.
-export const createSweepBudget = (clock: Clock, limitMs = sweepBudgetMs) => {
+// One sweep run's time for Mercado Pago (#297), counted from its first item.
+// `loadFirstTask` gives the task the last run left unserved: those before it
+// start nothing in this run, so it has the whole budget.
+export const createSweepBudget = (
+  clock: Clock,
+  {
+    limitMs = sweepBudgetMs,
+    loadFirstTask = async () => null,
+  }: { limitMs?: number; loadFirstTask?: () => Promise<BudgetedTask | null> } = {},
+) => {
   let startedAt: number | null = null;
-  let onFirst = false;
-  const leftOut: { task: BudgetedTask; reached: boolean }[] = [];
+  let itemsStarted = 0;
+  const leftOut: LeftOut[] = [];
+  let firstTask: Promise<BudgetedTask | null> | undefined;
 
-  const elapsedMs = () => {
+  const isSpent = () => {
     const now = clock.now().getTime();
     startedAt ??= now;
-    return now - startedAt;
+    return now - startedAt >= limitMs;
   };
   const check = () => {
-    if (elapsedMs() >= limitMs) throw new OutOfTimeError(onFirst);
+    if (isSpent()) throw new OutOfTimeError(itemsStarted === 1);
+  };
+  const yieldsItsTurn = async (task: BudgetedTask) => {
+    const first = await (firstTask ??= loadFirstTask());
+    return first !== null && budgetedTasks.indexOf(task) < budgetedTasks.indexOf(first);
   };
 
   return {
-    // The tasks that left work for the next run, and whether each reached any
-    // of its own.
-    leftOut: leftOut as readonly { task: BudgetedTask; reached: boolean }[],
+    // The tasks that ran out of time.
+    leftOut: leftOut as readonly LeftOut[],
 
     // The same gateway, whose calls throw `OutOfTimeError` once the budget is
-    // spent. Only what the sweep calls.
+    // spent. Only those the sweep makes.
     limit: (gateway: SubscriptionGateway): SubscriptionGateway => {
-      const within = <T>(call: () => Promise<T>) => {
+      const within = async <T>(call: () => Promise<T>) => {
         check();
         return call();
       };
       return {
         ...gateway,
-        fetchSubscription: async (id) => within(() => gateway.fetchSubscription(id)),
-        findSubscription: async (id) => within(() => gateway.findSubscription(id)),
-        searchSubscriptions: async (by) => within(() => gateway.searchSubscriptions(by, check)),
-        updateSubscription: async (id, change) =>
-          within(() => gateway.updateSubscription(id, change)),
-        fetchPayment: async (id) => within(() => gateway.fetchPayment(id)),
-        fetchLatestAuthorizedPayment: async (id) =>
+        fetchSubscription: (id) => within(() => gateway.fetchSubscription(id)),
+        findSubscription: (id) => within(() => gateway.findSubscription(id)),
+        searchSubscriptions: (by) => within(() => gateway.searchSubscriptions(by, check)),
+        updateSubscription: (id, change) => within(() => gateway.updateSubscription(id, change)),
+        fetchPayment: (id) => within(() => gateway.fetchPayment(id)),
+        fetchLatestAuthorizedPayment: (id) =>
           within(() => gateway.fetchLatestAuthorizedPayment(id, check)),
-        fetchPaymentIds: async (id) => within(() => gateway.fetchPaymentIds(id, check)),
+        fetchPaymentIds: (id) => within(() => gateway.fetchPaymentIds(id, check)),
       };
     },
 
     // Does the task's items in order while there is time, and returns how many
     // it finished. `stamp` sends an item to the back of the queue before it is
     // started. One interrupted halfway returns to the front (`putBack`), unless
-    // it was the first: it could keep the others out for ever. Any other
-    // failure ends the run and is rethrown.
+    // it had the whole budget: it would keep the others out for ever. Any
+    // other failure ends the task and is rethrown.
     async each<T>(
       task: BudgetedTask,
       items: readonly T[],
@@ -85,19 +99,23 @@ export const createSweepBudget = (clock: Clock, limitMs = sweepBudgetMs) => {
         putBack: (item: T) => Promise<unknown>;
       },
     ) {
+      if (!items.length || (await yieldsItsTurn(task))) return 0;
       for (const [done, item] of items.entries()) {
-        if (elapsedMs() >= limitMs * startShare[task]) {
-          leftOut.push({ task, reached: done > 0 });
+        if (isSpent()) {
+          leftOut.push({ task, reached: done > 0, served: done > 0 });
           return done;
         }
-        onFirst = done === 0;
+        itemsStarted += 1;
         await stamp(item);
         try {
           await work(item);
         } catch (error) {
-          if (!(error instanceof OutOfTimeError)) throw error;
-          if (!error.first) await putBack(item);
-          leftOut.push({ task, reached: true });
+          const outOfTime = error instanceof OutOfTimeError;
+          const served = done > 0 || !outOfTime || error.hadWholeBudget;
+          // A call that failed may have used all that was left too.
+          if (outOfTime || isSpent()) leftOut.push({ task, reached: true, served });
+          if (!outOfTime) throw error;
+          if (!error.hadWholeBudget) await putBack(item);
           return done;
         }
       }
@@ -108,6 +126,6 @@ export const createSweepBudget = (clock: Clock, limitMs = sweepBudgetMs) => {
 
 export type SweepBudget = ReturnType<typeof createSweepBudget>;
 
-// For the cancel command, which has no time limit.
+// For whatever runs outside the sweep, such as the cancel command.
 export const createUnlimitedBudget = (clock: Clock) =>
-  createSweepBudget(clock, Number.POSITIVE_INFINITY);
+  createSweepBudget(clock, { limitMs: Number.POSITIVE_INFINITY });

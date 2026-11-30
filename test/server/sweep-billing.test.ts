@@ -182,8 +182,10 @@ test("what was left out is re-read first by the next run", async () => {
     clock.advance(halfHour);
   }
 
-  // None is read twice before all twelve are.
-  expect(new Set(read.slice(0, 12)).size).toBe(12);
+  // Two calls each: the eighth is interrupted after its first, so the next run
+  // begins with it. No other is read twice before all twelve are.
+  expect(read[8]).toBe(read[7]);
+  expect(new Set(read.slice(0, 13)).size).toBe(12);
 });
 
 test("one interrupted halfway is the first of the next run", async () => {
@@ -285,28 +287,74 @@ test("a task whose turn never came is reported at once", async () => {
   expect(outOfTime(diagnostics.alerts)).toContain("cancel-canceled-tenant-subscriptions");
 });
 
-test("attempts that take all their time leave some for re-reading Subscriptions", async () => {
+test("a slow attempt that takes all the time every run doesn't keep the rest out", async () => {
   await seedDue(2);
-  for (const id of ["open-0", "open-1", "open-2", "open-3"]) await seedOpenAttempt(id);
-  // Nothing is found, so each is looked for again by every run.
+  await seedOwner("canceled").then((owner) => billing().subscribe(owner, card(owner)));
+  await cancelTenant("canceled");
+  await seedOpenAttempt("open");
+  // Nothing is found, so the attempt is looked for again by every run.
   gateway.hideFromSearch(true);
-  callMs = 2 * second;
+  const search = gateway.searchSubscriptions;
+  gateway.searchSubscriptions = async (by) => {
+    clock.advance(15 * second);
+    return search(by);
+  };
+  // Two Subscriptions take the whole of a run too.
+  callMs = 4 * second;
+
+  const work: string[][] = [];
+  for (let run = 0; run < 4; run += 1) {
+    await sweep();
+    work.push([...new Set(calls.map(({ method }) => method))]);
+    clock.advance(halfHour);
+  }
+
+  expect(work[0]).toEqual(["searchSubscriptions"]);
+  expect(work[1]).toContain("fetchLatestAuthorizedPayment");
+  expect(work[1]).not.toContain("searchSubscriptions");
+  expect(gateway.updates).toEqual([
+    { id: gateway.updates[0]?.id, change: { status: "cancelled" } },
+  ]);
+  expect(work.flat().filter((method) => method === "searchSubscriptions").length).toBeGreaterThan(
+    1,
+  );
+});
+
+test("what only had the time another task left gets a whole run next", async () => {
+  await seedOpenAttempt("open");
+  gateway.hideFromSearch(true);
+  const search = gateway.searchSubscriptions;
+  gateway.searchSubscriptions = async (by) => {
+    clock.advance(12 * second);
+    return search(by);
+  };
+  const owner = await seedOwner("canceled");
+  await billing().subscribe(owner, card(owner));
+  await cancelTenant("canceled");
+  // Reading it and cancelling it take longer than the search leaves.
+  callMs = 4 * second;
 
   await sweep();
-
-  expect(calls.filter(({ method }) => method === "searchSubscriptions")).toHaveLength(3);
-  expect(reRead()).toHaveLength(1);
+  expect(gateway.updates).toEqual([]);
+  clock.advance(halfHour);
+  await sweep();
+  expect(gateway.updates).toHaveLength(1);
+  // Then the attempt has its turn again.
+  clock.advance(halfHour);
+  await sweep();
+  expect(calls.map(({ method }) => method)).toContain("searchSubscriptions");
 });
 
 test("the attempts left out are looked for first by the next run", async () => {
-  for (const id of ["open-0", "open-1", "open-2"]) await seedOpenAttempt(id);
+  for (const id of ["open-0", "open-1", "open-2", "open-3", "open-4", "open-5"])
+    await seedOpenAttempt(id);
   gateway.hideFromSearch(true);
   callMs = 4 * second;
   const searched = () => gateway.searches.splice(0).map(({ payerEmail }) => payerEmail);
 
   await sweep();
   const first = searched();
-  expect(first).toHaveLength(2);
+  expect(first).toHaveLength(4);
   clock.advance(halfHour);
   await sweep();
   expect(first).not.toContain(searched()[0]);

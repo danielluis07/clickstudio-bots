@@ -11,7 +11,7 @@ import {
   paysForPlan,
   type SubscriptionsConfig,
 } from "@/modules/billing/subscriptions";
-import { createSweepBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
+import { budgetedTasks, createSweepBudget, type SweepBudget } from "@/modules/billing/sweep-budget";
 import { createWarnings, type WarningsConfig } from "@/modules/billing/warnings";
 
 export const trialDays = 30;
@@ -65,7 +65,13 @@ export const createBilling = ({
 
     // One sweep run's time for Mercado Pago, which the run passes to each of
     // its billing tasks and then to `checkSweepBudget`.
-    startSweepBudget: () => createSweepBudget(clock),
+    startSweepBudget: () =>
+      createSweepBudget(clock, {
+        async loadFirstTask() {
+          const [last] = await db.select({ firstTask: billingSweep.firstTask }).from(billingSweep);
+          return budgetedTasks.find((task) => task === last?.firstTask) ?? null;
+        },
+      }),
 
     settleAttempts: (budget?: SweepBudget) => subscriptionsWithin(budget).settleAttempts(),
     cancelForCanceledTenants: (budget?: SweepBudget) =>
@@ -73,13 +79,15 @@ export const createBilling = ({
 
     // Logs each task the run's budget ran out for. It is reported instead when
     // the previous run's ran out too, or when a task reached none of its work.
+    // The first task that got nothing done starts the next run.
     async checkSweepBudget({ leftOut }: SweepBudget) {
       const ranOut = leftOut.length > 0;
+      const firstTask = leftOut.find(({ served }) => !served)?.task ?? null;
       const spentRuns = ranOut ? sql`${billingSweep.spentRuns} + 1` : 0;
       const [run] = await db
         .insert(billingSweep)
-        .values({ spentRuns: ranOut ? 1 : 0 })
-        .onConflictDoUpdate({ target: billingSweep.id, set: { spentRuns } })
+        .values({ spentRuns: ranOut ? 1 : 0, firstTask })
+        .onConflictDoUpdate({ target: billingSweep.id, set: { spentRuns, firstTask } })
         .returning({ spentRuns: billingSweep.spentRuns });
       const report = run.spentRuns > 1 || leftOut.some(({ reached }) => !reached);
       for (const { task } of leftOut) {

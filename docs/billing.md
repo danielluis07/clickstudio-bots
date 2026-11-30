@@ -195,8 +195,8 @@ all settle it the same way (`settle`):
    reported as `sweep_task_failed`. An attempt is given up on once a search
    three days after it (or after the last sign that it created something,
    `search_until`) finds nothing, fails or takes longer than a whole run's
-   time, or still can't find the one it is
-   known to have made. Until then that fails the run. That is reported as `billing_attempt_unsettled`.
+   [time](#the-sweeps-time-for-mercado-pago), or still can't find the one it is
+   known to have made. Until then, any of these but finding nothing or running out of time fails the run. That is reported as `billing_attempt_unsettled`.
 3. **The owner's retry**, before anything new is created. If the first try did
    create the Subscription, that one is kept, with the card of the first try,
    and the owner is told so. If Mercado Pago can't be reached, nothing is
@@ -477,21 +477,22 @@ shared by every task that calls it and counted from the first of them. No
 request, not even a search's next page, starts after it. The last one may take
 its 10-second timeout, so billing calls nothing after 25 seconds of the sweep's 60.
 
-| Task | Starts another item until |
-| --- | --- |
-| `settle-subscription-attempts` | 5 seconds |
-| `enforce-billing` (re-reading Subscriptions) | 10 seconds |
-| `cancel-canceled-tenant-subscriptions` | 15 seconds |
-
-So slow work in one task doesn't keep the next from its turn every run. An item
-already started may use all that is left of the 15 seconds. What a task doesn't
-use is left for the next ones. The cancel command has no budget.
+The tasks are `settle-subscription-attempts`, `enforce-billing` (re-reading
+Subscriptions) and `cancel-canceled-tenant-subscriptions`, in this order. The
+cancel command has no budget.
 
 **What is left out** waits for the next run, which starts with it
 (`reconciled_at`, `checked_at`). One interrupted halfway returns to the front,
-unless it was its task's first in that run: then it goes to the back, as a
-failed one does, so it can't keep the others out. An interrupted item is safe to
-do again, as after a failed call.
+unless it had the whole budget: then it goes to the back, as a failed one does,
+so it can't keep the others out. An interrupted item is safe to do again, as
+after a failed call.
+
+**A task that got nothing done** starts the next run
+(`billing_sweep.first_task`): in that run the tasks before it call nothing, so it
+has the whole budget and slow work in one task can't keep another out for ever.
+The order doesn't change: when re-reading Subscriptions is what waits, that run
+Suspends from what is stored. The run after that begins with the first task
+again, unless another one got nothing done.
 
 **Running out fails nothing.** The task succeeds and billing is still enforced
 from what is stored. `check-billing-budget` records it as
