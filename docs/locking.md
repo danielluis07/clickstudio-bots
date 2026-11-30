@@ -190,11 +190,12 @@ Subscriptions (`modules/billing/subscriptions.ts`) take no lock across a
 Mercado Pago call. Which `preapproval` is the Tenant's, and which are unwanted,
 is decided only in `withTenant` (`modules/billing/attempts.ts`): a short
 transaction that locks the Tenant row `for update` (rank 2), reads the Tenant's
-`subscription` and does one of three things. `store` writes the `subscription`
+`subscription` and does one of four things. `store` writes the `subscription`
 row, then the attempt of the one it replaces, and then the Tenant row it already
-holds. `discard` marks its one attempt unwanted. `disown` writes the
-`subscription` row's `disowned_at` (all rank 4). The Tenant row serialises all
-three, and Tenant deletion with them, so inserting the same `mercado_pago_id`
+holds. `renounce` marks its one attempt unwanted. `disown` writes the
+`subscription` row's `disowned_at`. `attemptOf` inserts an attempt for a
+`preapproval` that has none (all rank 4). The Tenant row serialises all four,
+and Tenant deletion with them, so inserting the same `mercado_pago_id`
 twice never races, and one that finds the Tenant gone adopts nothing. Each
 locks at most one row of each table.
 It is `for update` because two of these under `for share` could both find no
@@ -203,15 +204,17 @@ which hold nothing else.
 Every other write of a Subscription attempt is one statement on one row outside
 any transaction: recording it, noting its `preapproval`, opening it again,
 `checked_at`, and closing it. Recording one takes `for key share` on the Tenant
-row (rank 2), and two runs recording the same unknown `preapproval` wait for
-each other on the attempt's unique `reference` (`ON CONFLICT DO NOTHING`),
-holding nothing else. No lower lock serialises them, and none is needed.
+row (rank 2). Its `reference` and its `preapproval`'s id are each unique.
+`attemptOf`'s insert waits for a single statement that is writing the same one,
+holding the Tenant row, and then does nothing (`ON CONFLICT DO NOTHING`); that
+statement waits for nothing `attemptOf` holds, since it doesn't write the
+Tenant's key.
 `subscribe` records its attempt, creates the `preapproval`, notes its id, calls
-`store`, and then closes the attempt, or calls `discard` and cancels it at
+`store`, and then closes the attempt, or calls `renounce` and cancels it at
 Mercado Pago. Settling an attempt (a notification, the sweep's
 `settle-subscription-attempts`, or the next subscribe) takes no lease: several
 may settle the same `preapproval` at once, `store` lets only one be the
-Tenant's, and a cancel that finds it cancelled counts as done. Between those,
+Tenant's, `renounce` keeps one that is by then, and a cancel that finds it cancelled counts as done. Between those,
 it re-reads Mercado Pago and writes as a notification does: the `subscription`
 row (its own, and the stored one it re-reads or cancels), the Charges, and the
 one Tenant row's `suspended_at` (rank 2), each a single statement outside any
@@ -276,7 +279,7 @@ Tenant deletion cascades into `subscription_attempt`, `subscription`,
 | `claimSubscription`, `modules/channels/repository.ts` | Tenant row `for update` | Claiming the Tenant lifecycle lease for a Member's subscription. |
 | `finishSubscription`, `channels/repository.ts` | Tenant row `for update` | Releasing that lease, or keeping it to unsubscribe, with no cancellation slipping in between the check and the release. |
 | `finishCanceledSubscription`, `channels/repository.ts` | Tenant row `for update` | Recording the compensating unsubscribe and releasing the lease. |
-| `pruneCanceledTenants`, `modules/tenancy/retention.ts` | Tenant row `for update` | Rechecking that the Tenant is still past recovery and holds no live lease before deleting it. |
+| `pruneCanceledTenants`, `modules/tenancy/retention.ts` | Tenant row `for update` | Rechecking that the Tenant is still past recovery, holds no live lease, and has no Subscription that isn't cancelled nor open Subscription attempt, before deleting it. |
 | `pruneCanceledTenants`, `retention.ts` | User rows `for update`, ascending id | Deciding which of the Tenant's Users are no longer needed by any Tenant or role. |
 | `inviteMember`, `modules/tenancy/members.ts` | Tenant row `for update` | The seat count: two invitations at once cannot both take the last seat. |
 | `resendOwnerInvitation`, `modules/tenancy/onboarding.ts` | Tenant row `for update` | Replacing the owner's invitation against its acceptance, cancellation, deletion and another resend: an acceptance either commits first, and the resend sees the owner, or finds its invitation canceled. |
@@ -288,7 +291,7 @@ Tenant deletion cascades into `subscription_attempt`, `subscription`,
 | `reserve`, `bot-reservation.ts` | Message rows `for update` (the snapshot's unanswered Contact messages) | That the snapshot is still unanswered when the Bot reply is reserved: a Member's resume cannot settle it at the same moment. |
 | `resume`, `modules/conversations/handoff.ts` | Conversation rows `for update`, ascending id | Returning one or many Conversations to the Bot. The order keeps bulk returns from deadlocking with each other. |
 | `reserve` (allowance), `modules/bot/allowance.ts` | Reply usage row `for update` | The monthly reply allowance: the counter and the pending reservations are read together, so concurrent turns cannot overshoot. |
-| `withTenant`, `modules/billing/attempts.ts` (from `store`, `discard` and `disown`) | Tenant row `for update` | Which `preapproval` is the Tenant's Subscription and which are unwanted, against another decision about the same Tenant and against its deletion. |
+| `withTenant`, `modules/billing/attempts.ts` (from `store`, `renounce`, `disown` and `attemptOf`) | Tenant row `for update` | Which `preapproval` is the Tenant's Subscription and which are unwanted, against another decision about the same Tenant and against its deletion. |
 
 ### Leases
 
@@ -360,7 +363,7 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Invitation accepted (`acceptInvitation`) | Tenant row `for share` (2) → Invitation row → new User → new Member (4) |
 | Knowledge entry saved or imported from a file (`saveWithinCap`) | Tenant row `for update` (2) → Knowledge entry (4) |
 | Subscription stored (`store`: subscribing, or adopting from a notification, the sweep or a retry) | Tenant row `for update` (2) → Subscription row, upsert (4) → the replaced Subscription's attempt row (4) → that same Tenant row |
-| A subscribe's attempt given up (`discard`) | Tenant row `for update` (2) → its Subscription attempt row (4) |
+| A `preapproval` given up (`renounce`), or one with no attempt recorded (`attemptOf`) | Tenant row `for update` (2) → its Subscription attempt row (4) |
 | A Subscription being cancelled (`disown`) | Tenant row `for update` (2) → Subscription row (4) |
 
 ### Exceptions

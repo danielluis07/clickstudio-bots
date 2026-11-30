@@ -65,9 +65,10 @@ export const subscriptionAttempt = pgTable(
     // attempt's own suffix. For one found with no attempt, its own id.
     reference: text("reference").notNull().unique(),
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
-    // What the Subscription is stored with if it is adopted, and the email
-    // Mercado Pago is searched by, until `search_until`.
+    // Until when Mercado Pago is searched for what it created.
     searchUntil: timestamp("search_until", { withTimezone: true }).notNull(),
+    // What the Subscription is stored with if it is adopted, and the email
+    // Mercado Pago is searched by.
     payerEmail: text("payer_email").notNull(),
     cardLastFour: text("card_last_four"),
     // The preapproval it created, once known.

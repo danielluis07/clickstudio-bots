@@ -1148,7 +1148,7 @@ test("the losing subscribe's Charge is in the payment history and reported, with
   expect(alerts()).toEqual(["billing_duplicate_charged"]);
 });
 
-test("another application's payment asks nothing of its preapproval, and one that can't be read is ignored", async () => {
+test("another application's payment whose preapproval can't be read is ignored", async () => {
   gateway.findSubscription = async () => {
     throw new Error("Unreadable answer");
   };
@@ -1259,4 +1259,137 @@ test("a second preapproval of an attempt its subscribe gave up is cancelled too"
   await notify("twin");
   expect(authorized()).toEqual([]);
   expect(await subscription()).toBeNull();
+});
+
+// A database that runs `after` once, right after the first transaction.
+const pausingAfter = (after: () => Promise<unknown>) => {
+  let paused = false;
+  return createBilling({
+    db: new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "transaction") return Reflect.get(target, key, receiver);
+        return async (...args: Parameters<Database["transaction"]>) => {
+          const result = await target.transaction(...args);
+          if (!paused) {
+            paused = true;
+            await after();
+          }
+          return result;
+        };
+      },
+    }),
+    clock,
+    enabled: true,
+    subscriptions: { gateway, appUrl: "https://bots.example.com" },
+    diagnostics,
+  });
+};
+
+test.each(["paused", "cancelled"])(
+  "two settlements at once of one found over a %s Subscription keep it",
+  async (status) => {
+    await pausedWithOneLost();
+    const stored = gateway.subscriptions.get("preapproval-2")!;
+    gateway.subscriptions.set(stored.id, { ...stored, status });
+    charge("first", "preapproval-1");
+    clock.advance(5 * minute);
+
+    await pausingAfter(() => notify("preapproval-1")).receiveNotification({
+      type: "subscription_preapproval",
+      id: "preapproval-1",
+    });
+
+    expect(authorized()).toEqual(["preapproval-1"]);
+    expect(await subscription()).toMatchObject({ active: true });
+    expect(alerts()).toEqual(["billing_preapproval_adopted"]);
+    expect(await chargeIds()).toEqual(["first"]);
+  },
+);
+
+test("what stood in its way going away while it is given up has it decided again", async () => {
+  gateway.hideFromSearch(true);
+  await loseAnswer();
+  clock.advance(2 * minute);
+  await billing().subscribe(owner, card);
+  clock.advance(minute);
+  // Mercado Pago cancels the stored one just after it was read as active.
+  const fetch = gateway.fetchSubscription;
+  gateway.fetchSubscription = async (id) => {
+    const read = await fetch(id);
+    if (id !== "preapproval-2") return read;
+    gateway.fetchSubscription = fetch;
+    gateway.subscriptions.set(id, { ...read, status: "cancelled", modifiedAt: clock.now() });
+    await billing().receiveNotification({ type: "subscription_preapproval", id });
+    return read;
+  };
+  await notify("preapproval-1").catch(() => {});
+  expect(authorized()).toEqual(["preapproval-1"]);
+
+  await notify("preapproval-2");
+  clock.advance(30 * minute);
+  await billing().settleAttempts();
+  expect(authorized()).toEqual(["preapproval-1"]);
+  expect(await subscription()).toMatchObject({ active: true });
+});
+
+test("a canceled-Tenant run that stalls until the Tenant is back and subscribed cancels nothing newer", async () => {
+  await billing().subscribe(owner, card);
+  await db.update(organization).set({ canceledAt: clock.now() });
+  clock.advance(minute);
+  // It stalls right after it read which Subscriptions to cancel.
+  let stalled = false;
+  const slow = createBilling({
+    db: new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "update" || stalled) return Reflect.get(target, key, receiver);
+        stalled = true;
+        return () => ({
+          set: () => ({
+            async where() {
+              await billing().cancelForCanceledTenants();
+              await target.update(organization).set({ canceledAt: null });
+              clock.advance(minute);
+              await billing().subscribe(owner, card);
+              clock.advance(minute);
+            },
+          }),
+        });
+      },
+    }),
+    clock,
+    enabled: true,
+    subscriptions: { gateway, appUrl: "https://bots.example.com" },
+    diagnostics,
+  });
+  await slow.cancelForCanceledTenants();
+
+  expect(authorized()).toEqual(["preapproval-2"]);
+  expect(await subscription()).toMatchObject({ active: true });
+});
+
+test("a payment with another reference still settles the preapproval of ours that it names", async () => {
+  await loseAnswer();
+  clock.advance(5 * minute);
+  charge("p", "preapproval-1");
+  gateway.payments.set("p", { ...gateway.payments.get("p")!, externalReference: "YG-1234" });
+  await invoice("invoice-p");
+  expect(await subscription()).toMatchObject({ active: true });
+  expect(await chargeIds()).toEqual(["p"]);
+});
+
+test("a given-up attempt found cancelled whose Charges can't be read is tried again", async () => {
+  await giveUp();
+  // Given up on with its preapproval known: Mercado Pago had lost it.
+  await db.update(subscriptionAttempt).set({ mercadoPagoId: "preapproval-1" });
+  const record = gateway.subscriptions.get("preapproval-1")!;
+  gateway.subscriptions.set(record.id, { ...record, status: "cancelled" });
+  charge("p", record.id);
+  const fetch = gateway.fetchPaymentIds;
+  gateway.fetchPaymentIds = async () => {
+    throw new Error("Mercado Pago is down");
+  };
+  await expect(notify(record.id)).rejects.toThrow("down");
+  gateway.fetchPaymentIds = fetch;
+  await billing().settleAttempts();
+  expect(await chargeIds()).toEqual(["p"]);
 });

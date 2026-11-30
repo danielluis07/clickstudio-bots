@@ -322,14 +322,6 @@ export const createSubscriptions = ({
     if (payment.status === "rejected") await onRefusedCharge(row.tenantId);
   };
 
-  // Applies the Subscription's most recent charge, whose notification may
-  // have been lost.
-  const applyLatestCharge = async (row: OurSubscription) => {
-    const { gateway } = config!;
-    const latest = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
-    if (latest?.paymentId) await applyPayment(row, await gateway.fetchPayment(latest.paymentId));
-  };
-
   const attempts = createAttempts({
     db,
     clock,
@@ -351,6 +343,18 @@ export const createSubscriptions = ({
     return row && { mercadoPagoId: row.mercadoPagoId };
   };
 
+  // The unknown preapproval a payment or a charge names. The payment's own
+  // reference doesn't say whose it is, but when it names another application,
+  // one that can't be read is taken to be that application's.
+  const settleNamed = async (mercadoPagoId: string, reference: string | null) => {
+    const foreign = Boolean(reference) && !(await attempts.tenantNamed(reference));
+    const provider = await attempts.find(mercadoPagoId).catch((error) => {
+      if (foreign) return null;
+      throw error;
+    });
+    return provider && attempts.settleUnknown(provider);
+  };
+
   // A payment's notification: settles it on the Subscription it charged. One
   // we don't know is settled first, since it may be ours. A payment that names
   // one of our Tenants and whose Subscription can't be found throws, so it is
@@ -366,10 +370,7 @@ export const createSubscriptions = ({
     if (charged) {
       const known = await ourSubscription(charged);
       if (known) return settle(known, payment);
-      // Another application's: nothing of it is asked of Mercado Pago.
-      if (reference && !(await attempts.tenantNamed(reference)))
-        return void (await refreshStoredCharge(payment));
-      const unknown = await attempts.settleUnknownId(charged.mercadoPagoId);
+      const unknown = await settleNamed(charged.mercadoPagoId, reference);
       if (unknown?.settlement === "cancelled")
         return attempts.recordUnwantedCharge(unknown.tenantId, unknown.provider, payment);
       const row = await ourSubscription(charged);
@@ -609,6 +610,8 @@ export const createSubscriptions = ({
     // Returns how many it cancelled.
     async cancelForCanceledTenants() {
       if (!config) return 0;
+      // Before they are read: one subscribed again since is left alone.
+      const askedAt = clock.now();
       const due = await db
         .select({ tenantId: subscription.tenantId, mercadoPagoId: subscription.mercadoPagoId })
         .from(subscription)
@@ -621,7 +624,7 @@ export const createSubscriptions = ({
           .update(subscription)
           .set({ reconciledAt: clock.now() })
           .where(eq(subscription.mercadoPagoId, mercadoPagoId));
-        await cancelKeepingPaidPeriod(tenantId, clock.now());
+        await cancelKeepingPaidPeriod(tenantId, askedAt);
       }
       return due.length;
     },
@@ -645,7 +648,7 @@ export const createSubscriptions = ({
           await receivePayment(await gateway.fetchPayment(invoice.paymentId), mercadoPagoId);
         // Not charged yet, but it names a preapproval that may be ours.
         else if (!(await ourSubscription({ mercadoPagoId })))
-          await attempts.settleUnknownId(mercadoPagoId);
+          await settleNamed(mercadoPagoId, null);
       } else if (type === "payment") {
         const payment = await gateway.fetchPayment(id);
         await receivePayment(payment, payment.subscriptionId);
@@ -689,7 +692,9 @@ export const createSubscriptions = ({
           .set({ reconciledAt: clock.now() })
           .where(eq(subscription.mercadoPagoId, row.mercadoPagoId));
         await applySubscription(await gateway.fetchSubscription(row.mercadoPagoId));
-        await applyLatestCharge(row);
+        const latest = await gateway.fetchLatestAuthorizedPayment(row.mercadoPagoId);
+        if (latest?.paymentId)
+          await applyPayment(row, await gateway.fetchPayment(latest.paymentId));
       }
     },
   };

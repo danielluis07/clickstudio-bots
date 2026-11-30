@@ -92,16 +92,13 @@ export const createAttempts = ({
     db.update(subscriptionAttempt).set(values).where(eq(subscriptionAttempt.id, attempt.id));
 
   // An attempt that became the Subscription stays so.
+  const unlessSubscribed = ({ id }: Attempt) =>
+    and(
+      eq(subscriptionAttempt.id, id),
+      or(isNull(subscriptionAttempt.outcome), ne(subscriptionAttempt.outcome, "subscribed")),
+    );
   const close = (attempt: Attempt, outcome: NonNullable<Attempt["outcome"]>) =>
-    db
-      .update(subscriptionAttempt)
-      .set({ outcome })
-      .where(
-        and(
-          eq(subscriptionAttempt.id, attempt.id),
-          or(isNull(subscriptionAttempt.outcome), ne(subscriptionAttempt.outcome, "subscribed")),
-        ),
-      );
+    db.update(subscriptionAttempt).set({ outcome }).where(unlessSubscribed(attempt));
 
   // Opens an attempt again, with what is now known of it, so the sweep tries
   // again whatever fails from here on. Null, and unchanged, for one that became
@@ -110,12 +107,7 @@ export const createAttempts = ({
     const [reopened] = await db
       .update(subscriptionAttempt)
       .set({ ...values, outcome: null, searchUntil: searchUntil() })
-      .where(
-        and(
-          eq(subscriptionAttempt.id, attempt.id),
-          or(isNull(subscriptionAttempt.outcome), ne(subscriptionAttempt.outcome, "subscribed")),
-        ),
-      )
+      .where(unlessSubscribed(attempt))
       .returning();
     return reopened ?? null;
   };
@@ -149,37 +141,6 @@ export const createAttempts = ({
     return tenant?.id ?? null;
   };
 
-  // The attempt that made the preapproval. One with no attempt of its own (it
-  // names only its Tenant, or an attempt that already made another) gets a
-  // row, dated when the preapproval was made, so the sweep tries again what
-  // fails here. It is never in flight.
-  const attemptOf = async (provider: ProviderSubscription, tenantId: string) => {
-    const own = await attemptBy({ mercadoPagoId: provider.id });
-    if (own) return own;
-    const named = await attemptBy({ reference: provider.externalReference! });
-    if (named && !named.mercadoPagoId) return reopen(named, { mercadoPagoId: provider.id });
-    // A preapproval already cancelled with no attempt of its own has nothing
-    // left to settle.
-    if (!named && provider.status === cancelledStatus) return null;
-    await db
-      .insert(subscriptionAttempt)
-      .values({
-        tenantId,
-        // Two runs at once write one row. A preapproval's id is no reference.
-        reference: provider.id,
-        mercadoPagoId: provider.id,
-        attemptedAt: new Date(
-          Math.min(provider.createdAt.getTime(), clock.now().getTime() - inFlightMs),
-        ),
-        searchUntil: searchUntil(),
-        payerEmail: provider.payerEmail ?? named?.payerEmail ?? "",
-        cardLastFour: named?.cardLastFour ?? null,
-        unwantedAt: named?.unwantedAt ?? null,
-      })
-      .onConflictDoNothing({ target: subscriptionAttempt.reference });
-    return attemptBy({ mercadoPagoId: provider.id });
-  };
-
   // Everything that decides which preapproval is the Tenant's happens here,
   // holding its row (docs/locking.md): what is stored, what is unwanted, and a
   // deletion never change meanwhile. `gone` once the Tenant is deleted.
@@ -207,6 +168,45 @@ export const createAttempts = ({
         .where(eq(subscription.tenantId, tenantId));
       return decide(tx, current ?? null);
     });
+
+  // The attempt that made the preapproval. One with no attempt of its own (it
+  // names only its Tenant, or an attempt that already made another) gets a
+  // row, dated when the preapproval was made, so the sweep tries again what
+  // fails here. It is never in flight.
+  const attemptOf = async (provider: ProviderSubscription, tenantId: string) => {
+    const reference = provider.externalReference!;
+    const own = await attemptBy({ mercadoPagoId: provider.id });
+    if (own) return own;
+    const named = await attemptBy({ reference });
+    if (named?.mercadoPagoId === provider.id) return named;
+    if (named && !named.mercadoPagoId) return reopen(named, { mercadoPagoId: provider.id });
+    // A preapproval already cancelled with no attempt of its own has nothing
+    // left to settle.
+    if (!named && provider.status === cancelledStatus) return null;
+    await withTenant(tenantId, async (tx) => {
+      const [latest] = await tx
+        .select()
+        .from(subscriptionAttempt)
+        .where(eq(subscriptionAttempt.reference, reference));
+      await tx
+        .insert(subscriptionAttempt)
+        .values({
+          tenantId,
+          // Two runs at once write one row. A preapproval's id is no reference.
+          reference: provider.id,
+          mercadoPagoId: provider.id,
+          attemptedAt: new Date(
+            Math.min(provider.createdAt.getTime(), clock.now().getTime() - inFlightMs),
+          ),
+          searchUntil: searchUntil(),
+          payerEmail: provider.payerEmail ?? latest?.payerEmail ?? "",
+          cardLastFour: latest?.cardLastFour ?? null,
+          unwantedAt: latest?.unwantedAt ?? null,
+        })
+        .onConflictDoNothing();
+    });
+    return attemptBy({ mercadoPagoId: provider.id });
+  };
 
   // Stores the attempt's preapproval as the Tenant's Subscription, over a
   // cancelled one only. `known` when it already is (its notification came
@@ -302,25 +302,53 @@ export const createAttempts = ({
       await recordUnwantedCharge(tenantId, provider, payment);
   };
 
-  // Whether the preapproval becomes the Tenant's Subscription. Only an active
-  // Subscription stands in its way. The one stored is read again, since
-  // Mercado Pago may have cancelled or paused it without us hearing. One
-  // neither active nor cancelled (paused) is cancelled first: it could be
-  // resumed, and both would charge.
-  const adopt = async (attempt: Attempt, provider: ProviderSubscription) => {
-    if (provider.status !== activeStatus) return false;
-    const isOurs = (result: string) => result === "stored" || result === "known";
-    const first = await store(attempt, provider);
-    if (first !== "taken") return isOurs(first);
+  // Makes the preapproval the Tenant's Subscription. Only an active one stands
+  // in its way (`taken`). The one stored is read again, since Mercado Pago may
+  // have cancelled or paused it without us hearing. One neither active nor
+  // cancelled (paused) is cancelled first: it could be resumed, and both would
+  // charge.
+  const adopt = async (
+    attempt: Attempt,
+    provider: ProviderSubscription,
+  ): Promise<"adopted" | "taken" | "refused"> => {
+    if (provider.status !== activeStatus) return "refused";
+    const tryStore = async () => {
+      const result = await store(attempt, provider);
+      if (result === "taken") return "taken";
+      return result === "stored" || result === "known" ? "adopted" : "refused";
+    };
+    const first = await tryStore();
+    if (first !== "taken") return first;
     const current = await ourSubscription({ tenantId: attempt.tenantId });
-    if (!current) return false;
+    if (!current || current.mercadoPagoId === provider.id) return "taken";
     const latest = await config!.gateway.fetchSubscription(current.mercadoPagoId);
     await applySubscription(latest);
-    if (latest.status === activeStatus) return false;
+    if (latest.status === activeStatus) return "taken";
     if (latest.status !== cancelledStatus)
       await applySubscription(await cancelAtProvider(current.mercadoPagoId));
-    return isOurs(await store(attempt, provider));
+    return tryStore();
   };
+
+  // Gives up an attempt's preapproval, so that it is never adopted, before it
+  // is cancelled. `kept` if it is the Subscription by now, however it became
+  // so. With `onlyIfTaken`, it is given up only to another that is active.
+  const renounce = (
+    attempt: Attempt,
+    mercadoPagoId: string,
+    { onlyIfTaken }: { onlyIfTaken: boolean },
+  ) =>
+    withTenant(
+      attempt.tenantId,
+      async (tx, current): Promise<"kept" | "undecided" | "renounced"> => {
+        if (current?.mercadoPagoId === mercadoPagoId) return "kept";
+        if (onlyIfTaken && current?.status !== activeStatus) return "undecided";
+        await tx
+          .update(subscriptionAttempt)
+          .set({ unwantedAt: clock.now() })
+          .where(eq(subscriptionAttempt.id, attempt.id));
+        return "renounced";
+      },
+    );
 
   // Cancels a preapproval that isn't adopted, and reports it.
   const cancelUnknown = async (
@@ -349,6 +377,7 @@ export const createAttempts = ({
       if (provider.status === cancelledStatus) {
         if (current.outcome === "subscribed") return "replaced";
         if (current.outcome !== "cancelled") {
+          await reopen(current, { mercadoPagoId: provider.id });
           // Cancelled by a run that may have ended before it could say so.
           await report("billing_preapproval_cancelled", tenantId);
           await recordUnwantedCharges(tenantId, provider);
@@ -358,12 +387,18 @@ export const createAttempts = ({
       }
       if (provider.status !== activeStatus && inFlight(current)) return "waiting";
       await reopen(current, { mercadoPagoId: provider.id });
-      adopted = await adopt(current, provider);
+      const result = await adopt(current, provider);
+      adopted = result === "adopted";
       if (!adopted) {
-        await cancelUnknown(tenantId, provider);
-        await recordUnwantedCharges(tenantId, provider);
-        await close(current, "cancelled");
-        return "cancelled";
+        const decided = await renounce(current, provider.id, { onlyIfTaken: result === "taken" });
+        // What was in its way went away meanwhile: decided again next time.
+        if (decided === "undecided") throw new Error("The Tenant's Subscription changed");
+        if (decided !== "kept") {
+          await cancelUnknown(tenantId, provider);
+          await recordUnwantedCharges(tenantId, provider);
+          await close(current, "cancelled");
+          return "cancelled";
+        }
       }
     }
 
@@ -485,14 +520,7 @@ export const createAttempts = ({
     // notification made it the Subscription first.
     async discard(attempt: Attempt, mercadoPagoId: string) {
       const { tenantId } = attempt;
-      const decided = await withTenant(tenantId, async (tx, current) => {
-        if (current?.mercadoPagoId === mercadoPagoId) return "kept" as const;
-        await tx
-          .update(subscriptionAttempt)
-          .set({ unwantedAt: clock.now() })
-          .where(eq(subscriptionAttempt.id, attempt.id));
-        return "unwanted" as const;
-      });
+      const decided = await renounce(attempt, mercadoPagoId, { onlyIfTaken: false });
       if (decided === "kept") return "kept" as const;
       try {
         await recordUnwantedCharges(tenantId, await cancelAtProvider(mercadoPagoId));
@@ -532,12 +560,9 @@ export const createAttempts = ({
       return decided === "gone" ? null : decided;
     },
 
-    // The same as `settleUnknown`, for one named only by its id, or null for
-    // one our token can't read, which is another application's.
-    async settleUnknownId(id: string) {
-      const provider = await config!.gateway.findSubscription(id);
-      return provider && settleUnknown(provider);
-    },
+    // The preapproval with that id, or null for one our token can't read, which
+    // is another application's.
+    find: (id: string) => config!.gateway.findSubscription(id),
 
     // The preapproval of the attempt a payment's reference names, looked for
     // at Mercado Pago if its answer never arrived: a payment proves it exists,
