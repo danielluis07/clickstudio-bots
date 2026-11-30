@@ -132,8 +132,8 @@ The sweep's `failUnansweredReplies` (`modules/conversations/reply-recovery.ts`)
 fails each such reply with a single-statement `UPDATE` of one Message row
 (rank 4), outside any transaction, and notifies after it. It holds nothing while
 it waits, so it adds no rank and takes no Conversation lock: it changes neither
-the Conversation nor its echoes. The `UPDATE` repeats the scan's conditions, so
-a reply that got its wamid or failed meanwhile is left alone. No lease is
+the Conversation nor its echoes. The `UPDATE` repeats that it is pending without a
+wamid, so a reply that got its wamid or failed meanwhile is left alone. No lease is
 needed: the tRPC route's `maxDuration` ends the sending function well before
 `replyAnswerDeadlineMs`.
 
