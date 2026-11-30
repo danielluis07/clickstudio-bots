@@ -60,13 +60,16 @@ export type NewProviderSubscription = {
   backUrl: string;
 };
 
+// A refusal's `cause` is for the log only.
+type GatewayAnswer =
+  | { ok: true; subscription: ProviderSubscription }
+  | { ok: false; error: "rejected"; cause: unknown };
+
 export type SubscriptionGateway = {
   // Monthly, in BRL. A refused card or request is `rejected`; an unreachable
   // provider throws, and so does any answer that doesn't say whether it was
-  // created.
-  createSubscription(
-    subscription: NewProviderSubscription,
-  ): Promise<{ ok: true; subscription: ProviderSubscription } | { ok: false; error: "rejected" }>;
+  // created, or that refuses our credentials rather than the card.
+  createSubscription(subscription: NewProviderSubscription): Promise<GatewayAnswer>;
   fetchSubscription(id: string): Promise<ProviderSubscription>;
   // The same, or null when the provider has no such Subscription or won't
   // show it to us (another application's).
@@ -78,11 +81,9 @@ export type SubscriptionGateway = {
   updateSubscription(id: string, change: { status: "cancelled" }): Promise<ProviderSubscription>;
   // Replaces the card that pays the Subscription; the amount and the charge
   // date stay. `resume` also reactivates a paused one. A refused card or
-  // request is `rejected`; an unreachable provider throws.
-  changeCard(
-    id: string,
-    change: { cardToken: string; resume: boolean },
-  ): Promise<{ ok: true; subscription: ProviderSubscription } | { ok: false; error: "rejected" }>;
+  // request is `rejected`; an unreachable provider, or one that refuses our
+  // credentials, throws.
+  changeCard(id: string, change: { cardToken: string; resume: boolean }): Promise<GatewayAnswer>;
   fetchPayment(id: string): Promise<ProviderPayment>;
   // One monthly charge of a Subscription, and the payment that settled it.
   fetchAuthorizedPayment(id: string): Promise<{ subscriptionId: string; paymentId: string | null }>;

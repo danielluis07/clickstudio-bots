@@ -2,7 +2,7 @@
 // catch, record a scrubbed Diagnostic, then return what the caller expects.
 //
 // A record carries an error's class, stack frames, SQLSTATE, HTTP status,
-// Meta and Model provider codes and request ids, and the Tenant,
+// Meta, Model provider and Mercado Pago codes and request ids, and the Tenant,
 // Conversation and inbox event ids. It never carries error messages, request
 // or response bodies, message text, names or phone numbers: every field is
 // rebuilt from an allowlist and validated, never copied from the error.
@@ -79,6 +79,7 @@ export const diagnosticKinds = [
   "billing_subscribe_failed",
   "billing_change_card_failed",
   "billing_cancel_failed",
+  "billing_card_refused",
   "billing_preapproval_adopted",
   "billing_preapproval_cancelled",
   "billing_duplicate_charged",
@@ -117,6 +118,8 @@ export type Diagnostic = {
   fbtraceId?: string;
   providerStatus?: number;
   providerRequestId?: string;
+  // Mercado Pago's code for why it refused a card.
+  mercadoPagoCode?: string;
   // Next's hash of an uncaught error. Its stdout line and the error page the
   // person saw carry the same one.
   digest?: string;
@@ -150,6 +153,13 @@ const vendorIdPattern = /^(?=.*[A-Za-z])[A-Za-z0-9_-]{1,128}$/;
 const isDigest = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,10}$/.test(value) && Number(value) <= 0xffff_ffff;
 const operationPattern = /^[a-z][A-Za-z0-9._-]{0,63}$/;
+// A short number, or words joined by underscores whose only digits are short
+// whole segments (`cc_rejected_other_reason`, `CC_VAL_433`). A sentence, an
+// email, a card number or a token never passes.
+export const isMercadoPagoCode = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= 64 &&
+  /^(?:\d{1,5}|[A-Za-z]{2,24}(?:_(?:[A-Za-z]{1,24}|\d{1,4})){1,7})$/.test(value);
 // A frame is `location` or `name (location)`. Names are code identifiers,
 // so words separated by spaces (prose) never match.
 const frameName = String.raw`(?:async |new )?(?:<anonymous>|[A-Za-z_$][\w$]*(?:\.(?:<anonymous>|[\w$]+)){0,6})(?: \[as [\w$]+\])?`;
@@ -188,6 +198,7 @@ export const scrubDiagnostic = (input: unknown): Diagnostic => {
   for (const key of ["fbtraceId", "providerRequestId"] as const)
     if (typeof source[key] === "string" && vendorIdPattern.test(source[key]))
       clean[key] = source[key];
+  if (isMercadoPagoCode(source.mercadoPagoCode)) clean.mercadoPagoCode = source.mercadoPagoCode;
   if (isDigest(source.digest)) clean.digest = source.digest;
   if (typeof source.operation === "string" && operationPattern.test(source.operation))
     clean.operation = source.operation;
@@ -317,8 +328,11 @@ export const describeError = (error: unknown): Omit<Diagnostic, "kind"> => {
         if (facts[key] === undefined) Object.assign(facts, { [key]: fieldOf(link, key) });
     }
     const httpStatus = fieldOf(link, "httpStatus");
-    if (link.name === "MercadoPagoRequestError" && typeof httpStatus === "number")
-      facts.providerStatus ??= httpStatus;
+    if (link.name === "MercadoPagoRequestError") {
+      if (typeof httpStatus === "number") facts.providerStatus ??= httpStatus;
+      const code = fieldOf(link, "code");
+      if (isMercadoPagoCode(code)) facts.mercadoPagoCode ??= code;
+    }
     // AI SDK APICallError and AI Gateway errors both expose `statusCode`.
     const statusCode = fieldOf(link, "statusCode");
     if (
