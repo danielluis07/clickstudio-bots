@@ -80,6 +80,7 @@ export const memberActivityActions = [
   "conversation.resolved",
   "contact.deleted",
   "invitation.created",
+  "invitation.resent",
   "invitation.canceled",
   "invitation.accepted",
   "member.removed",

@@ -12,6 +12,9 @@ export {
   createTenantOnboarding,
   type InvitationAcceptance,
   type NewTenant,
+  type OwnerInvitation,
+  type OwnerlessTenant,
+  type TenantOnboarding,
 } from "@/modules/tenancy/onboarding";
 export { passwordConfirmationError } from "@/modules/tenancy/password-confirmation";
 export { createTenantRepository, findTenantOwnerEmail } from "@/modules/tenancy/repository";

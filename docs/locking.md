@@ -246,6 +246,7 @@ Tenant deletion cascades into `subscription`, `subscription_charge` and
 | `pruneCanceledTenants`, `modules/tenancy/retention.ts` | Tenant row `for update` | Rechecking that the Tenant is still past recovery and holds no live lease before deleting it. |
 | `pruneCanceledTenants`, `retention.ts` | User rows `for update`, ascending id | Deciding which of the Tenant's Users are no longer needed by any Tenant or role. |
 | `inviteMember`, `modules/tenancy/members.ts` | Tenant row `for update` | The seat count: two invitations at once cannot both take the last seat. |
+| `resendOwnerInvitation`, `modules/tenancy/onboarding.ts` | Tenant row `for update` | Replacing the owner's invitation against its acceptance, cancellation, deletion and another resend: an acceptance either commits first, and the resend sees the owner, or finds its invitation canceled. |
 | `removeMember`, `members.ts` | User row `for update` | Deleting a User with no other membership: an acceptance elsewhere must wait for it, so the check cannot miss that acceptance. |
 | `saveWithinCap`, `modules/knowledge-base/editor.ts` (from `addEntry`, `editEntry` and `importFile`) | Tenant row `for update` | The Knowledge base size cap: two saves at once cannot both fit under it. A file import reads the file's text before the transaction, so no lock is held while parsing. |
 | `lockConversation`, `modules/conversations/echoes.ts` (from `recordSentWamid` and `recordMessageEcho`) | Conversation row `for update` | Filing an echo against the outcome of the Bot reply that may be its source. |
@@ -317,6 +318,7 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Cancel, disconnect, reactivate (`claim`) | Tenant row `for update` (2) → Channel rows (4) |
 | Member subscription (`claimSubscription`, `finishSubscription`, `finishCanceledSubscription`) | Tenant row `for update` (2) → Channel rows (4) |
 | Invitation (`inviteMember`) | Tenant row `for update` (2) → Invitation rows (4) |
+| Owner invitation resent (`resendOwnerInvitation`) | Tenant row `for update` (2) → Invitation rows → the administrator's User row, `for key share` through the new Invitation's foreign key (4) |
 | Invitation accepted (`acceptInvitation`) | Tenant row `for share` (2) → Invitation row → new User → new Member (4) |
 | Knowledge entry saved or imported from a file (`saveWithinCap`) | Tenant row `for update` (2) → Knowledge entry (4) |
 | Subscription stored (`subscribe`'s upsert, one statement outside a transaction) | Tenant row `for key share` through the foreign key (2) → the Tenant's Subscription row on a conflict (4) |

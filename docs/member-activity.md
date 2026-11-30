@@ -23,6 +23,7 @@ back.
 | `conversation.resolved` | Member | Conversation | "Resolvida" |
 | `contact.deleted` | Owner | Contact | Contact deletion |
 | `invitation.created` | Owner, or administrator for the owner's invitation | Invitation | Inviting a Member, creating a Tenant |
+| `invitation.resent` | Administrator | The new Invitation | "Reenviar convite" on `/admin`. The pending owner invitation it replaces gets no entry of its own |
 | `invitation.canceled` | Owner | Invitation | Cancelling an invitation |
 | `invitation.accepted` | The new Member | Invitation | Accepting an invitation |
 | `member.removed` | Owner | Member | Removing a Member |

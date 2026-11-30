@@ -261,6 +261,47 @@ describe("Members and invitations", () => {
       { actorUserId: adminId, action: "invitation.created", subjectId: created.invitationId },
     ]);
   });
+
+  test("record every resend of an owner's invitation, and no refused one", async () => {
+    const { id: adminId } = await createPlatformAdmin(db, {
+      name: "Admin",
+      email: "admin@clickstudio.example",
+      password: "admin-password-123",
+    });
+    const onboarding = createTenantOnboarding({
+      db,
+      mailer: createTestMailer(),
+      clock: tenant.clock,
+      appUrl,
+    });
+    const created = await onboarding.createTenant(adminId, {
+      tenantName: "Clínica Nova",
+      ownerEmail: "dna@nova.example",
+    });
+    if (!created.ok) throw new Error("setup failed");
+    const { tenantId } = created;
+
+    const first = await onboarding.resendOwnerInvitation(adminId, {
+      tenantId,
+      ownerEmail: "dona@nova.example",
+    });
+    const second = await onboarding.resendOwnerInvitation(adminId, {
+      tenantId,
+      ownerEmail: "dona@nova.example",
+    });
+    if (!first.ok || !second.ok) throw new Error("resend refused");
+    await onboarding.resendOwnerInvitation(tenant.scope.userId, {
+      tenantId,
+      ownerEmail: "dona@nova.example",
+    });
+
+    expect(await entries(tenantId)).toEqual([
+      { actorUserId: adminId, action: "invitation.created", subjectId: created.invitationId },
+      { actorUserId: adminId, action: "invitation.resent", subjectId: first.invitationId },
+      { actorUserId: adminId, action: "invitation.resent", subjectId: second.invitationId },
+    ]);
+    expect(JSON.stringify(await db.select().from(memberActivity))).not.toContain("@");
+  });
 });
 
 describe("the Bot", () => {
