@@ -185,8 +185,12 @@ Launch and Suspending never run over the same rows: launch takes only Tenants
 with no Trial end, and Suspending only those with one. Lifting every suspension
 runs only with billing off, and Suspending and launch only with it on. Every
 other path holds at most one Tenant row at a time, so the order across rows
-can't deadlock. A statement that meets a Tenant row held `for update`
-(cancellation, an invitation) waits for that transaction and nothing else.
+can't deadlock. A statement that meets a Tenant row held `for update` waits for
+that transaction, and, if Suspending holds it, for whichever transaction holds
+the next row Suspending waits for. That includes inserts that reference the
+Tenant (`for key share`), while it is being Suspended or its charge recorded.
+Both transactions are a few statements long, and no insert waiting for one
+holds a lock it needs.
 A new Tenant's Trial end is part of its own insert in `createTenant` and adds
 no lock. Extending a Trial (`extendTrial`) updates one Tenant row in a
 transaction, then inserts its activity entry, which waits for nothing
@@ -383,6 +387,7 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Knowledge entry saved or imported from a file (`saveWithinCap`) | Tenant row `for update` (2) → Knowledge entry (4) |
 | Subscription stored (`store`: subscribing, or adopting from a notification, the sweep or a retry) | Tenant row `for update` (2) → Subscription row, upsert (4) → the replaced Subscription's attempt row (4) → that same Tenant row |
 | A `preapproval` given up (`renounce`), or one with no attempt recorded (`attemptOf`) | Tenant row `for update` (2) → its Subscription attempt row (4) |
+| Suspending (`sweep`, the `enforce-billing` task) | Tenant rows `for update`, ascending id (2) → those same Tenant rows |
 | A successful charge (`recordCharge`: a notification, reconciliation, settling an attempt, changing the card or cancelling) | Tenant row `for update` (2) → Subscription row (4) → that same Tenant row |
 | A Subscription being cancelled (`disown`) | Tenant row `for update` (2) → Subscription row (4) |
 
