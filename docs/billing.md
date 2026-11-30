@@ -168,14 +168,16 @@ all settle it the same way (`settle`):
    of our Tenants. An attempt already closed is opened again first, so the
    sweep tries again what fails. A payment that names one of our Tenants and
    whose `preapproval` can't be found answers 500: it is reported as
-   `billing_notification_failed` and Mercado Pago sends it again.
+   `billing_notification_failed` and Mercado Pago sends it again. A card check
+   that names only its reference looks for nothing.
 2. **The sweep's** `settle-subscription-attempts` task, with billing on or off,
    before billing is enforced. It looks for every open attempt older than 60
    seconds (a newer one's own answer may still come), up to 20 a run, the ones
    looked for longest ago first. The first failed call ends the run and is
    reported as `sweep_task_failed`. An attempt is given up on once a search
    three days after it (or after the last sign that it created something,
-   `search_until`) finds nothing.
+   `search_until`) finds nothing or fails, or once Mercado Pago says that the
+   one it made doesn't exist. That is reported as `billing_attempt_unsettled`.
 3. **The owner's retry**, before anything new is created. If the first try did
    create the Subscription, that one is kept, with the card of the first try,
    and the owner is told so. If Mercado Pago can't be reached, nothing is
@@ -194,15 +196,20 @@ is only decided holding the Tenant's row ([Locks](locking.md)), and an unknown
 one is read again first, so a notification read before it was cancelled and
 replaced does nothing.
 
-**Unwanted.** What an attempt created is cancelled, never adopted, once
-`unwanted_at` is set. That happens when it lost to another subscribe, when
-Mercado Pago didn't authorize it at once, and for all of a Tenant's attempts
-when its Subscription is cancelled by the owner or with the Tenant. Otherwise a
-leftover found after the owner cancelled would subscribe them again. It is
-decided together with what is stored, so what a subscribe gave up is either
-already the Subscription (and then the owner is told it succeeded) or never
-will be. An unwanted one that Mercado Pago won't cancel is left to the sweep
-and doesn't keep the owner from subscribing again.
+**Unwanted.** What an attempt created is cancelled, never adopted, in two cases:
+
+- **Its subscribe gave it up** (`unwanted_at`): it lost to another subscribe, or
+  Mercado Pago didn't authorize it at once. It is decided together with what is
+  stored, so what a subscribe gave up is either already the Subscription (and
+  then the owner is told it succeeded) or never will be.
+- **The owner, or a canceled Tenant, asked to cancel after it was made**
+  (`subscription.disowned_at`). Otherwise a leftover found after the owner
+  cancelled would subscribe them again. This compares instants, so it also holds
+  for one that had no attempt (by Mercado Pago's `date_created`). One adopted
+  while the cancel was being made is the one cancelled.
+
+An unwanted one that Mercado Pago won't cancel is left to the sweep and doesn't
+keep the owner from subscribing again.
 
 **A canceled Tenant** isn't deleted while it has an open attempt or a
 Subscription that isn't cancelled ([Daily hard
@@ -220,7 +227,8 @@ attempt.
 | --- | --- |
 | `billing_preapproval_adopted` | One we had no record of became the Subscription. While its subscribe may still be running (60 seconds) it is only logged, since a notification can arrive before the answer. The attempt stays open, so if that subscribe never finishes the sweep reports it. |
 | `billing_preapproval_cancelled` | One was cancelled rather than adopted. |
-| `billing_duplicate_charged` | One cancelled rather than adopted had an approved Charge. Each of its Charges is checked. **A person must refund it** in Mercado Pago's panel; nothing is refunded automatically. The Charges are in the owner's payment history. |
+| `billing_duplicate_charged` | One cancelled rather than adopted had an approved Charge. Each of its Charges is checked when it is cancelled. **A person must refund it** in Mercado Pago's panel; nothing is refunded automatically. The Charges are in the owner's payment history. |
+| `billing_attempt_unsettled` | An attempt was given up on after three days without knowing what it created. **A person must look** for it in Mercado Pago's panel. A later notification still settles it. |
 
 **Not ours.** A `preapproval` whose reference is neither an attempt's nor names
 one of our Tenants belongs to another application on the account and is left
@@ -586,10 +594,10 @@ Node SDK's source. None of it was tried in the sandbox:
 - **Finding a `preapproval` by `external_reference`**: `GET /preapproval/search`
   documents `q`, `payer_email`, `payer_id`, `preapproval_plan_id`,
   `transaction_amount`, `semaphore`, `status`, `sort`, `offset` and `limit`, and
-  no `external_reference` filter. The adapter searches by `payer_email` and
-  matches the reference itself. Confirm that `payer_email` finds a
-  `preapproval` created with that email. Until then, only notifications are
-  sure to find one.
+  no `external_reference` filter. The adapter searches by `payer_email`, then,
+  if nothing matches, reads the whole account, and matches the reference itself.
+  Confirm that `payer_email` finds a `preapproval` created with that email: if
+  it doesn't, every open attempt reads the whole account on every sweep.
 - **How soon the search finds a new one**: not documented. Hence the three days.
 - **`external_reference` length and characters**: "free text", with no limit
   given. Confirm that 61 characters are accepted and returned whole, and copied
@@ -597,6 +605,7 @@ Node SDK's source. None of it was tried in the sandbox:
 - **Status spelling**: the search reference says `canceled`, everything else
   `cancelled`. The status is always read from `GET /preapproval/{id}`.
 - **A notification about another application's `preapproval`**: the answer to
-  `GET /preapproval/{id}` for one our token can't read isn't documented. A 403
-  or 404 for a payment's or a charge's `preapproval` is ignored, unless the
-  payment names one of our Tenants; anything else is retried.
+  `GET /preapproval/{id}` for one our token can't read isn't documented. A payment
+  that names a reference that isn't ours asks nothing. Otherwise a 400, 403 or
+  404 for a payment's or a charge's `preapproval` is ignored, unless the payment
+  names one of our Tenants; anything else is retried.

@@ -329,6 +329,7 @@ test("an unknown preapproval with no attempt is adopted by its Tenant, or cancel
     nextChargeAt: new Date("2026-12-31T12:00:00Z"),
     lastCharge: null,
     modifiedAt: clock.now(),
+    createdAt: clock.now(),
     cardBrand: null,
     externalReference: "tenant",
   };
@@ -946,7 +947,7 @@ test("a preapproval being settled when its Tenant is deleted is cancelled", asyn
   };
   await notify("preapproval-1");
   expect(authorized()).toEqual([]);
-  expect(alerts()).toEqual(["billing_preapproval_cancelled"]);
+  expect(alerts()).toEqual(["billing_attempt_unsettled", "billing_preapproval_cancelled"]);
 });
 
 test("a Subscription from before attempts that was replaced isn't a duplicate", async () => {
@@ -1011,4 +1012,251 @@ test("one that isn't authorized yet waits for its subscribe, and is cancelled on
   expect(gateway.subscriptions.get(record.id)!.status).toBe("cancelled");
   expect(await subscription()).toBeNull();
   expect(alerts()).toEqual(["billing_preapproval_cancelled"]);
+});
+
+// A preapproval from before attempts: it names only its Tenant.
+const legacy = (id: string, createdAt = clock.now()) => {
+  const ours = gateway.subscriptions.get("preapproval-1")!;
+  gateway.subscriptions.set(id, { ...ours, id, createdAt, externalReference: "tenant" });
+};
+
+test("one adopted while the owner's cancel stalls is the one cancelled", async () => {
+  await pausedWithOneLost();
+  await notify("preapproval-2");
+  clock.advance(minute);
+  const answer = await stalledBilling(() => notify("preapproval-1")).cancelSubscription(owner);
+
+  expect(answer).toMatchObject({ ok: true });
+  expect(authorized()).toEqual([]);
+  expect(await subscription()).toMatchObject({ status: "cancelled" });
+});
+
+test("one from before attempts, made before the owner cancelled, is never adopted", async () => {
+  await billing().subscribe(owner, card);
+  legacy("older");
+  clock.advance(minute);
+  await billing().cancelSubscription(owner);
+  clock.advance(minute);
+  await notify("older");
+  expect(authorized()).toEqual([]);
+
+  // One made since is.
+  legacy("newer");
+  gateway.subscriptions.set("newer", {
+    ...gateway.subscriptions.get("newer")!,
+    status: "authorized",
+  });
+  clock.advance(5 * minute);
+  await notify("newer");
+  expect(authorized()).toEqual(["newer"]);
+});
+
+test("a search that never answers is given up on and reported, and doesn't lock the owner out", async () => {
+  await loseAnswer();
+  const search = gateway.searchSubscriptions;
+  gateway.searchSubscriptions = async () => {
+    throw new Error("Unreadable answer");
+  };
+  clock.advance(3 * day);
+  await expect(billing().settleAttempts()).rejects.toThrow("Unreadable");
+  clock.advance(1);
+  await billing().settleAttempts();
+  expect(alerts()).toEqual(["billing_attempt_unsettled"]);
+  expect(await attempts()).toMatchObject([{ outcome: "nothing" }]);
+
+  gateway.searchSubscriptions = search;
+  await notify("preapproval-1");
+  expect(authorized()).toEqual(["preapproval-1"]);
+});
+
+test("a preapproval Mercado Pago no longer has is given up on and reported", async () => {
+  gateway.failCancels(true);
+  await Promise.all([billing().subscribe(owner, card), billing().subscribe(owner, card)]);
+  const open = (await attempts()).find(({ outcome }) => !outcome)!;
+  const gone = gateway.subscriptions.get(open.mercadoPagoId!)!;
+  gateway.subscriptions.delete(gone.id);
+  clock.advance(30 * minute);
+  await expect(billing().settleAttempts()).rejects.toThrow("was not found");
+  clock.advance(3 * day);
+  await billing().settleAttempts();
+  expect(alerts()).toContain("billing_attempt_unsettled");
+  expect(await billing().settleAttempts()).toBe(0);
+
+  // Heard of again: it is open again until it is cancelled.
+  gateway.subscriptions.set(gone.id, gone);
+  await expect(notify(gone.id)).rejects.toThrow("timed out");
+  gateway.failCancels(false);
+  expect(await billing().settleAttempts()).toBe(1);
+  expect(authorized()).toHaveLength(1);
+});
+
+test("Charges that can't be read neither lift a later suspension nor lock the owner out", async () => {
+  clock.advance(29 * day);
+  await loseAnswer();
+  clock.advance(5 * minute);
+  gateway.fetchPaymentIds = async () => {
+    throw new Error("Mercado Pago is down");
+  };
+  await expect(notify("preapproval-1")).rejects.toThrow("down");
+  expect(await subscription()).toMatchObject({ active: true });
+  clock.advance(minute);
+  await db.update(organization).set({ suspendedAt: clock.now() });
+  await expect(billing().settleAttempts()).rejects.toThrow("down");
+  expect((await billing().status(owner)).suspended).toBe(true);
+
+  await billing().cancelSubscription(owner);
+  clock.advance(minute);
+  expect(await billing().subscribe(owner, card)).toMatchObject({ ok: true, recovered: false });
+  expect(authorized()).toEqual(["preapproval-2"]);
+});
+
+test("a cancel whose answer is lost is still reported, with its Charges", async () => {
+  gateway.hideFromSearch(true);
+  await loseAnswer();
+  clock.advance(2 * minute);
+  await billing().subscribe(owner, card);
+  charge("twice", "preapproval-1");
+  const update = gateway.updateSubscription;
+  const fetch = gateway.fetchSubscription;
+  gateway.updateSubscription = async (id, change) => {
+    await update(id, change);
+    gateway.fetchSubscription = async () => {
+      throw new Error("Mercado Pago timed out");
+    };
+    throw new Error("Mercado Pago timed out");
+  };
+  await expect(notify("preapproval-1")).rejects.toThrow("timed out");
+  expect(alerts()).toEqual([]);
+
+  gateway.fetchSubscription = fetch;
+  clock.advance(30 * minute);
+  await billing().settleAttempts();
+  expect(alerts()).toEqual(["billing_preapproval_cancelled", "billing_duplicate_charged"]);
+  expect(await chargeIds()).toEqual(["twice"]);
+});
+
+test("the losing subscribe's Charge is in the payment history and reported, with its notification lost", async () => {
+  const create = gateway.createSubscription;
+  gateway.createSubscription = async (values) => {
+    const created = await create(values);
+    if (created.ok) charge(`of-${created.subscription.id}`, created.subscription.id);
+    return created;
+  };
+  await Promise.all([billing().subscribe(owner, card), billing().subscribe(owner, card)]);
+  expect(authorized()).toHaveLength(1);
+  expect(await chargeIds()).toHaveLength(1);
+  expect(alerts()).toEqual(["billing_duplicate_charged"]);
+});
+
+test("another application's payment asks nothing of its preapproval, and one that can't be read is ignored", async () => {
+  gateway.findSubscription = async () => {
+    throw new Error("Unreadable answer");
+  };
+  charge("foreign", "theirs");
+  gateway.payments.set("foreign", {
+    ...gateway.payments.get("foreign")!,
+    subscriptionId: "theirs",
+    externalReference: "YG-1234",
+  });
+  await pay("foreign");
+  await invoice("invoice-foreign");
+  expect(alerts()).toEqual([]);
+  expect(await chargeIds()).toEqual([]);
+});
+
+test("a notification that overlaps a subscribe's end neither reopens its attempt nor reports it", async () => {
+  await loseAnswer();
+  clock.advance(5 * minute);
+  await notify("preapproval-1");
+  await billing().cancelSubscription(owner);
+  clock.advance(minute);
+  await billing().subscribe(owner, card);
+  clock.advance(5 * minute);
+  const before = alerts().length;
+
+  // It reads that preapproval-3 isn't stored, and only then is it.
+  const create = gateway.createSubscription;
+  await billing().cancelSubscription(owner);
+  clock.advance(minute);
+  gateway.createSubscription = async (values) => {
+    const created = await create(values);
+    const fetch = gateway.fetchSubscription;
+    let reads = 0;
+    gateway.fetchSubscription = async (id) => {
+      const read = await fetch(id);
+      if (++reads === 2) {
+        overlapping = true;
+        await finished;
+      }
+      return read;
+    };
+    notified = notify("preapproval-3");
+    while (!overlapping) await Bun.sleep(1);
+    gateway.fetchSubscription = fetch;
+    return created;
+  };
+  let overlapping = false;
+  let notified: Promise<unknown> = Promise.resolve();
+  let finish = () => {};
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  expect(await billing().subscribe(owner, card)).toMatchObject({ ok: true });
+  finish();
+  await notified;
+
+  clock.advance(30 * minute);
+  expect(await billing().settleAttempts()).toBe(0);
+  expect(alerts()).toHaveLength(before);
+  expect(authorized()).toEqual(["preapproval-3"]);
+});
+
+test("a refused card's check that names only its attempt looks for nothing", async () => {
+  gateway.rejectNext();
+  await billing().subscribe(owner, card);
+  charge("check", "none", gateway.created[0].externalReference);
+  gateway.payments.set("check", {
+    ...gateway.payments.get("check")!,
+    status: "rejected",
+    amountCents: 100,
+  });
+  await pay("check");
+  expect(gateway.searches).toEqual([]);
+  expect(await attempts()).toMatchObject([{ outcome: "nothing" }]);
+});
+
+test("a second cancel that stalls until the owner has subscribed again cancels nothing newer", async () => {
+  await billing().subscribe(owner, card);
+  clock.advance(minute);
+  await stalledBilling(async () => {
+    await billing().cancelSubscription(owner);
+    clock.advance(minute);
+    await billing().subscribe(owner, card);
+  }).cancelSubscription(owner);
+
+  expect(authorized()).toEqual(["preapproval-2"]);
+  expect(await subscription()).toMatchObject({ active: true });
+});
+
+test("a retry that adopts it and then can't read its Charges still tells the owner it was kept", async () => {
+  await loseAnswer();
+  clock.advance(5 * minute);
+  gateway.fetchPaymentIds = async () => {
+    throw new Error("Mercado Pago is down");
+  };
+  expect(await billing().subscribe(owner, card)).toMatchObject({ ok: true, recovered: true });
+  expect(authorized()).toEqual(["preapproval-1"]);
+});
+
+test("a second preapproval of an attempt its subscribe gave up is cancelled too", async () => {
+  const create = gateway.createSubscription;
+  gateway.createSubscription = async (values) => {
+    const created = await create(values);
+    if (created.ok) created.subscription.status = "pending";
+    return created;
+  };
+  await billing().subscribe(owner, card);
+  const first = gateway.subscriptions.get("preapproval-1")!;
+  gateway.subscriptions.set("twin", { ...first, id: "twin", status: "authorized" });
+  await notify("twin");
+  expect(authorized()).toEqual([]);
+  expect(await subscription()).toBeNull();
 });

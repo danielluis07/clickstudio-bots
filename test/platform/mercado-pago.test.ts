@@ -15,6 +15,7 @@ const preapproval = {
   auto_recurring: { frequency: 1, frequency_type: "months", transaction_amount: 99.9 },
   next_payment_date: "2027-01-01T12:00:00.000-03:00",
   last_modified: "2026-12-01T09:00:00.000-03:00",
+  date_created: "2026-11-30T09:00:00.000-03:00",
 };
 
 const gatewayAnswering = (respond: (request: Request) => Response) => {
@@ -60,6 +61,7 @@ describe("Mercado Pago gateway", () => {
         nextChargeAt: new Date("2027-01-01T15:00:00Z"),
         lastCharge: null,
         modifiedAt: new Date("2026-12-01T12:00:00Z"),
+        createdAt: new Date("2026-11-30T12:00:00Z"),
         cardBrand: null,
         externalReference: "tenant",
       },
@@ -138,7 +140,7 @@ describe("Mercado Pago gateway", () => {
       externalReference: "23546246234",
     });
 
-    for (const status of [403, 404]) {
+    for (const status of [400, 403, 404]) {
       const missing = gatewayAnswering(() => new Response(null, { status }));
       expect(await missing.gateway.findSubscription("none")).toBeNull();
     }
@@ -172,6 +174,21 @@ describe("Mercado Pago gateway", () => {
       "https://api.mercadopago.com/preapproval/search?payer_email=dona%2Bbot%40sorriso.example&offset=0&limit=50",
       "https://api.mercadopago.com/preapproval/search?payer_email=dona%2Bbot%40sorriso.example&offset=50&limit=50",
     ]);
+  });
+
+  test("searches the whole account when the payer's email finds nothing", async () => {
+    const { gateway, requests } = gatewayAnswering((request) =>
+      Response.json(
+        request.url.includes("payer_email")
+          ? { paging: { total: 0 }, results: [] }
+          : { paging: { total: 1 }, results: [{ id: "ours", external_reference: "tenant_1" }] },
+      ),
+    );
+    const by = { payerEmail: "dona@sorriso.example", externalReference: "tenant_1" };
+    expect(await gateway.searchSubscriptions(by)).toEqual(["ours"]);
+    expect(requests.map(({ url }) => url).at(-1)).toBe(
+      "https://api.mercadopago.com/preapproval/search?offset=0&limit=50",
+    );
   });
 
   test("lists the payments of every page of a preapproval's charges, oldest first", async () => {

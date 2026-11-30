@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "d7cead7a-80bb-4e53-92a0-1a6d388aeca7",
+  "id": "52ec453d-0e63-47bf-a3e7-5baf62ae5444",
   "prevIds": [
     "039d4144-9509-43ba-93e1-ccd81c8f8424"
   ],
@@ -25,6 +25,24 @@
         "n|rel|public.subscription_attempt_mercado_pago_id_key"
       ],
       "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "subscription",
+        "disowned_at"
+      ],
+      "writes": [
+        "s|col|public.subscription.disowned_at",
+        "n|col|public.subscription.disowned_at",
+        "e|col|public.subscription.disowned_at"
+      ],
+      "reads": [
+        "n|tbl|public.subscription",
         "n|sch|public"
       ]
     },
@@ -100,6 +118,22 @@
         "name": "subscription_attempt",
         "isRlsEnabled": false,
         "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "subscription",
+        "name": "disowned_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
       }
     },
     {

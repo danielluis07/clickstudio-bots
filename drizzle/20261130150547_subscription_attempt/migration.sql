@@ -14,6 +14,7 @@ CREATE TABLE "subscription_attempt" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "subscription" ADD COLUMN "disowned_at" timestamp with time zone;--> statement-breakpoint
 CREATE INDEX "subscription_attempt_tenant_idx" ON "subscription_attempt" ("tenant_id");--> statement-breakpoint
 CREATE INDEX "subscription_attempt_open_idx" ON "subscription_attempt" ("checked_at") WHERE ("outcome" is null);--> statement-breakpoint
 ALTER TABLE "subscription_attempt" ADD CONSTRAINT "subscription_attempt_tenant_id_organization_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "organization"("id") ON DELETE CASCADE;

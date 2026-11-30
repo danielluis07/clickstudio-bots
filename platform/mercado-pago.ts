@@ -47,6 +47,7 @@ const preapprovalSchema = z.object({
     })
     .nullish(),
   last_modified: z.string().min(1),
+  date_created: z.string().nullish(),
   // The card's brand (`visa`, `master`, …). The preapproval reference
   // returns no last digits of the card.
   payment_method_id: z.string().nullish(),
@@ -103,6 +104,7 @@ const toSubscription = (body: unknown) => {
         ? { at: lastChargedAt, amountCents: centsOf(lastChargedAmount) }
         : null,
     modifiedAt: new Date(preapproval.last_modified),
+    createdAt: new Date(preapproval.date_created || preapproval.last_modified),
     cardBrand: preapproval.payment_method_id || null,
     externalReference: preapproval.external_reference,
   };
@@ -160,6 +162,25 @@ export const createMercadoPagoGateway = ({
     return response.json() as Promise<unknown>;
   };
 
+  // Every result of a search, page by page.
+  const everyPage = async <T>(
+    path: string,
+    filter: Record<string, string>,
+    schema: z.ZodType<{ paging: { total: number }; results: T[] }>,
+  ) => {
+    const results: T[] = [];
+    while (true) {
+      const query = new URLSearchParams({
+        ...filter,
+        offset: String(results.length),
+        limit: String(searchPageSize),
+      });
+      const page = schema.parse(await call("GET", `${path}?${query}`));
+      results.push(...page.results);
+      if (!page.results.length || results.length >= page.paging.total) return results;
+    }
+  };
+
   const getPreapproval = async (id: string) =>
     toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
 
@@ -207,30 +228,22 @@ export const createMercadoPagoGateway = ({
       try {
         return await getPreapproval(id);
       } catch (error) {
-        if ([403, 404].includes(httpStatusOf(error) ?? 0)) return null;
+        if ([400, 403, 404].includes(httpStatusOf(error) ?? 0)) return null;
         throw error;
       }
     },
 
     // `GET /preapproval/search` has no filter by external reference, so all of
-    // the payer's are read and matched here.
+    // the payer's are read and matched here, and if none matches all of the
+    // account's, since Mercado Pago may hold another email for the payer.
     async searchSubscriptions(by: { payerEmail: string; externalReference: string }) {
-      const ids: string[] = [];
-      let offset = 0;
-      while (true) {
-        const query = new URLSearchParams({
-          payer_email: by.payerEmail,
-          offset: String(offset),
-          limit: String(searchPageSize),
-        });
-        const page = preapprovalSearchSchema.parse(
-          await call("GET", `/preapproval/search?${query}`),
-        );
-        for (const found of page.results)
-          if (found.external_reference === by.externalReference) ids.push(found.id);
-        offset += page.results.length;
-        if (!page.results.length || offset >= page.paging.total) return ids;
-      }
+      const matching = async (filter: { payer_email?: string }) => {
+        const found = await everyPage("/preapproval/search", filter, preapprovalSearchSchema);
+        const ours = found.filter((each) => each.external_reference === by.externalReference);
+        return ours.map(({ id }) => id);
+      };
+      const ids = by.payerEmail ? await matching({ payer_email: by.payerEmail }) : [];
+      return ids.length ? ids : matching({});
     },
 
     async updateSubscription(id: string, change: { status: "cancelled" }) {
@@ -309,19 +322,11 @@ export const createMercadoPagoGateway = ({
 
     // Every page, since the search documents no sort.
     async fetchPaymentIds(subscriptionId: string) {
-      const charges: z.infer<typeof authorizedPaymentSearchSchema>["results"] = [];
-      while (true) {
-        const query = new URLSearchParams({
-          preapproval_id: resourceId(subscriptionId),
-          offset: String(charges.length),
-          limit: String(searchPageSize),
-        });
-        const page = authorizedPaymentSearchSchema.parse(
-          await call("GET", `/authorized_payments/search?${query}`),
-        );
-        charges.push(...page.results);
-        if (!page.results.length || charges.length >= page.paging.total) break;
-      }
+      const charges = await everyPage(
+        "/authorized_payments/search",
+        { preapproval_id: resourceId(subscriptionId) },
+        authorizedPaymentSearchSchema,
+      );
       return charges
         .toSorted((a, b) => Date.parse(a.date_created) - Date.parse(b.date_created))
         .flatMap(({ payment }) => (payment ? [String(payment.id)] : []));

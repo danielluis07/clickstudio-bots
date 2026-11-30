@@ -32,6 +32,9 @@ export const subscription = pgTable("subscription", {
   // still pays for the Plan. Null for one Mercado Pago cancelled itself, and
   // when cancelled with a charge overdue (the Grace period then decides).
   paidUntil: timestamp("paid_until", { withTimezone: true }),
+  // When the owner (or a canceled Tenant) last asked to cancel. Whatever was
+  // created before it is never adopted (#292). Kept when the row is replaced.
+  disownedAt: timestamp("disowned_at", { withTimezone: true }),
   // The latest successful charge seen, so a failure from before it (a
   // replayed notification) starts no Grace period.
   lastChargedAt: timestamp("last_charged_at", { withTimezone: true }),
@@ -59,7 +62,7 @@ export const subscriptionAttempt = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
     // The preapproval's `external_reference`: the Tenant's id, then this
-    // attempt's own suffix.
+    // attempt's own suffix. For one found with no attempt, its own id.
     reference: text("reference").notNull().unique(),
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     // What the Subscription is stored with if it is adopted, and the email
@@ -73,8 +76,8 @@ export const subscriptionAttempt = pgTable(
     // Tenant's Subscription. `cancelled`: a preapproval that never was, and
     // was cancelled. `nothing`: refused, or never found.
     outcome: text("outcome", { enum: subscriptionAttemptOutcomes }),
-    // Set once whatever it created must be cancelled rather than adopted: it
-    // lost to another subscribe, or the owner cancelled after it.
+    // Set once whatever it created must be cancelled rather than adopted: its
+    // subscribe lost to another, or wasn't authorized at once.
     unwantedAt: timestamp("unwanted_at", { withTimezone: true }),
     // When the sweep last looked for what it created, so each run starts with
     // the ones looked for longest ago.

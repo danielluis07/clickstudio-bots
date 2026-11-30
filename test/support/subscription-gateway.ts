@@ -120,6 +120,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
         nextChargeAt: subscription.startDate ?? clock.now(),
         lastCharge: null,
         modifiedAt: clock.now(),
+        createdAt: clock.now(),
         cardBrand: "visa",
         externalReference: subscription.externalReference,
       };

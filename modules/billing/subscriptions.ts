@@ -355,14 +355,20 @@ export const createSubscriptions = ({
   // we don't know is settled first, since it may be ours. A payment that names
   // one of our Tenants and whose Subscription can't be found throws, so it is
   // reported and Mercado Pago sends it again.
+  // A card check is no charge, so one alone looks for nothing.
   const receivePayment = async (payment: ProviderPayment, subscriptionId: string | null) => {
     const reference = payment.externalReference;
+    if (!subscriptionId && isCardCheck({ amountCents: planAmountCents }, payment.amountCents))
+      return void (await refreshStoredCharge(payment));
     const charged = subscriptionId
       ? { mercadoPagoId: subscriptionId }
       : reference && (await subscriptionByReference(reference));
     if (charged) {
       const known = await ourSubscription(charged);
       if (known) return settle(known, payment);
+      // Another application's: nothing of it is asked of Mercado Pago.
+      if (reference && !(await attempts.tenantNamed(reference)))
+        return void (await refreshStoredCharge(payment));
       const unknown = await attempts.settleUnknownId(charged.mercadoPagoId);
       if (unknown?.settlement === "cancelled")
         return attempts.recordUnwantedCharge(unknown.tenantId, unknown.provider, payment);
@@ -376,9 +382,6 @@ export const createSubscriptions = ({
       throw annotateError(new Error("The payment's Subscription was not found"), { tenantId });
   };
 
-  // Cancels a Subscription at Mercado Pago.
-  const cancel = (id: string) => config!.gateway.updateSubscription(id, { status: "cancelled" });
-
   // Cancels one of our Subscriptions at Mercado Pago, so it is never charged
   // again, keeping what is already paid for. It re-reads Mercado Pago first,
   // so a charge whose notification was lost still counts, and records the
@@ -389,11 +392,12 @@ export const createSubscriptions = ({
   // Mercado Pago is called and kept if the call fails: it counts only once
   // the status is cancelled, so neither the cancellation's own notification
   // nor a call that timed out after Mercado Pago cancelled loses the paid
-  // month. A cancel tried again recomputes it. Before all that, whatever the
-  // Tenant's attempts left at Mercado Pago becomes unwanted, so none of it is
-  // adopted once the Subscription is cancelled.
-  const cancelKeepingPaidPeriod = async (tenantId: string, mercadoPagoId: string) => {
-    await attempts.disown(tenantId, mercadoPagoId);
+  // month. A cancel tried again recomputes it. Before that, nothing the
+  // Tenant's attempts left at Mercado Pago before it asked (`askedAt`) can be
+  // adopted any more, and one adopted since is the one cancelled.
+  const cancelKeepingPaidPeriod = async (tenantId: string, askedAt: Date) => {
+    const mercadoPagoId = await attempts.disown(tenantId, askedAt);
+    if (!mercadoPagoId) return;
     const current = await config!.gateway.fetchSubscription(mercadoPagoId);
     await applySubscription(current);
     if (current.status === cancelledStatus) return;
@@ -405,7 +409,9 @@ export const createSubscriptions = ({
       .where(ours);
     const paidUntil = stored?.graceEndsAt || stored?.suspendedAt ? null : current.nextChargeAt;
     await db.update(subscription).set({ paidUntil }).where(ours);
-    await applySubscription(await cancel(mercadoPagoId));
+    await applySubscription(
+      await config!.gateway.updateSubscription(mercadoPagoId, { status: "cancelled" }),
+    );
   };
 
   return {
@@ -583,11 +589,12 @@ export const createSubscriptions = ({
     async cancelSubscription(scope: TenantScope) {
       if (!(await canManage(scope))) return forbidden;
       if (!config) return { ok: false as const, error: "unavailable" as const };
+      const askedAt = clock.now();
       const stored = await storedSubscription(scope.tenantId);
       if (!stored || stored.status === cancelledStatus)
         return { ok: false as const, error: "no_subscription" as const };
 
-      await cancelKeepingPaidPeriod(scope.tenantId, stored.mercadoPagoId);
+      await cancelKeepingPaidPeriod(scope.tenantId, askedAt);
       const after = await storedSubscription(scope.tenantId);
       const { suspended } = await tenantState(scope.tenantId);
       return { ok: true as const, endsAt: after && botActiveUntil(after, suspended) };
@@ -614,7 +621,7 @@ export const createSubscriptions = ({
           .update(subscription)
           .set({ reconciledAt: clock.now() })
           .where(eq(subscription.mercadoPagoId, mercadoPagoId));
-        await cancelKeepingPaidPeriod(tenantId, mercadoPagoId);
+        await cancelKeepingPaidPeriod(tenantId, clock.now());
       }
       return due.length;
     },

@@ -16,6 +16,7 @@ export type ProviderSubscription = {
   // When the provider last changed it, so an older read never overwrites a
   // newer one.
   modifiedAt: Date;
+  createdAt: Date;
   // The card's brand as the provider names it (`visa`, `master`, …), when it
   // says. The provider never returns the card's last digits.
   cardBrand: string | null;
@@ -70,8 +71,9 @@ export type SubscriptionGateway = {
   // The same, or null when the provider has no such Subscription or won't
   // show it to us (another application's).
   findSubscription(id: string): Promise<ProviderSubscription | null>;
-  // The ids of the Subscriptions with that payer and exactly that reference,
-  // whatever their status. One just created may not be found yet.
+  // The ids of the Subscriptions with exactly that reference, whatever their
+  // status. `payerEmail` finds them sooner. One just created may not be found
+  // yet.
   searchSubscriptions(by: { payerEmail: string; externalReference: string }): Promise<string[]>;
   updateSubscription(id: string, change: { status: "cancelled" }): Promise<ProviderSubscription>;
   // Replaces the card that pays the Subscription; the amount and the charge
