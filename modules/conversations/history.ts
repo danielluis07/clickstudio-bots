@@ -9,6 +9,7 @@ import { withContactAdmission } from "@/modules/conversations/contact-deletion";
 export type ImportedHistory = {
   // The Contact's wa_id.
   phone: string;
+  bsuid?: string | null;
   receivedAt?: Date;
   messages: {
     wamid: string;
@@ -34,6 +35,7 @@ export const recordImportedHistory = (
     route,
     {
       phone: history.phone,
+      bsuid: history.bsuid,
       receivedAt: history.receivedAt,
       events: history.messages,
       occurredAt: (event) => event.sentAt,

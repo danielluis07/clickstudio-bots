@@ -29,6 +29,19 @@ export const inboxEvent = pgTable(
         payload #>> '{value,state_sync,0,contact,phone_number}'
       ), '+')`,
     ),
+    // The BSUID of that same Contact (ADR 0013), when Meta sends it. A notice
+    // of a changed number names the BSUID it replaces: the one already known.
+    // Never `contacts`, which a batch shares between its events.
+    contactBsuid: text("contact_bsuid").generatedAlwaysAs(
+      sql`coalesce(
+        payload #>> '{value,messages,0,from_user_id}',
+        payload #>> '{value,messages,0,system,previous_user_id}',
+        payload #>> '{value,statuses,0,recipient_user_id}',
+        payload #>> '{value,message_echoes,0,to_user_id}',
+        payload #>> '{value,history,0,threads,0,context,user_id}',
+        payload #>> '{value,state_sync,0,contact,user_id}'
+      )`,
+    ),
     status: text("status", { enum: ["pending", "failed", "processed", "ignored"] })
       .notNull()
       .default("pending"),
@@ -52,5 +65,6 @@ export const inboxEvent = pgTable(
     index("inbox_event_status_received_at_idx").on(t.status, t.receivedAt),
     index("inbox_event_received_at_idx").on(t.receivedAt),
     index("inbox_event_contact_idx").on(t.phoneNumberId, t.contactPhone),
+    index("inbox_event_contact_bsuid_idx").on(t.phoneNumberId, t.contactBsuid),
   ],
 );

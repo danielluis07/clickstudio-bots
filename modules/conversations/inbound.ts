@@ -10,6 +10,7 @@ import type { AlertPing } from "@/platform/notifier";
 export type InboundTextMessage = {
   wamid: string;
   from: string;
+  bsuid?: string | null;
   profileName: string | null;
   text: string;
   sentAt: Date;
@@ -41,6 +42,7 @@ export const recordInboundMessage = async (
     route,
     {
       phone: inbound.from,
+      bsuid: inbound.bsuid,
       receivedAt: inbound.receivedAt,
       events: [inbound],
       occurredAt: (event) => event.sentAt,

@@ -212,9 +212,11 @@ Do not bypass the required hash constraint, which prevents unattributed text
 from escaping later Contact erasure.
 
 A replay barrier stores only the Tenant ID, a SHA-256 hash of the Tenant ID and
-Contact phone, and the deletion time. This is pseudonymous erasure metadata,
+Contact phone, and the deletion time, and another like it for the Contact's
+BSUID if it had one ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)).
+An event that names either is suppressed if it predates the deletion. This is pseudonymous erasure metadata,
 not an anonymization guarantee. It is retained until the Tenant is deleted and
-contains no names, raw phones or message content. Contact writes and deletion
+contains no names, raw phones or BSUIDs, or message content. Contact writes and deletion
 share a short transaction lock per address; external calls never hold this lock.
 
 The internal admission module in `modules/conversations/contact-deletion.ts`
@@ -244,11 +246,13 @@ Contact's address on the Tenant's Channel. Each split event is about at most
 one address, which the generated `contact_phone` column reads from its
 payload: a message's, edit's or reaction's sender, a status's or echo's
 recipient, a history thread's wa_id or an app contact's number, with any `+`
-removed. Events about no Contact, such as `account_update`, have none.
+removed. `contact_bsuid` reads the BSUID of that same Contact, and for a notice
+of a changed number the one it replaces. An event that names either is erased,
+so one without a phone number is too, if the Contact's BSUID was stored. Events about no Contact, such as `account_update`, have none.
 
 Every matching row, in any status, keeps its id, dedupe key and timestamps,
-but its payload becomes `{"erased": true}` and its `contact_phone` becomes
-null. Keeping the dedupe key means a Meta redelivery of the same event stays a
+but its payload becomes `{"erased": true}` and its `contact_phone` and
+`contact_bsuid` become null. Keeping the dedupe key means a Meta redelivery of the same event stays a
 no-op instead of storing the content again. Pending and failed rows settle as
 `ignored` with reason `contact_deleted` and leave **Eventos com falha**, so a
 queued job, the sweep, an automatic or bulk replay and **Reprocessar** all
@@ -265,10 +269,13 @@ What this does not cover:
 - An event delivered after the deletion that carries older content, such as a
   late history chunk, is not filed (see above) but keeps its payload under
   the 30-day retention below.
-- An [unreadable event](#unreadable-events) without the Contact's phone number
-  has no address either, and follows the 30-day retention.
+- An [unreadable event](#unreadable-events) with neither the Contact's phone
+  number nor the BSUID stored for it, such as one a newer BSUID replaced,
+  follows the 30-day retention.
 - A signed delivery the platform could not split is stored whole as
   `unrecognized`, with no address, and also follows the 30-day retention.
+- The `contacts` array of a batch, which all its events share, is not read for
+  an address. An event of another Contact keeps the copy it carries.
 - A hash dedupe key is a SHA-256 of the event's content. It holds no readable
   text or phone, but someone who already knows the exact content can match it.
 - Backups keep the deleted rows for the recovery window disclosed on the

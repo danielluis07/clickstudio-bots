@@ -47,7 +47,13 @@ export const updateContactDetails = async ({
 
 // A Contact as saved in the WhatsApp Business app's contacts: a name when
 // added or edited there, null once removed.
-export type AppContact = { phone: string; name: string | null; changedAt: Date; receivedAt?: Date };
+export type AppContact = {
+  phone: string;
+  bsuid?: string | null;
+  name: string | null;
+  changedAt: Date;
+  receivedAt?: Date;
+};
 
 // Keeps the app's name, or its removal, on the Contact with this phone under
 // the route's Tenant. Only people who have written to the business are
@@ -60,6 +66,7 @@ export const recordAppContact = (db: Database, route: ChannelRoute, change: AppC
     route,
     {
       phone: change.phone,
+      bsuid: change.bsuid,
       receivedAt: change.receivedAt,
       events: [change],
       occurredAt: (event) => event.changedAt,

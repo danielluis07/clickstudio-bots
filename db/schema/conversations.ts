@@ -12,8 +12,9 @@ import { id, timestamps } from "@/db/columns";
 import { channel } from "@/db/schema/channels";
 import { member, organization } from "@/db/schema/tenancy";
 
-// Minimal replay barrier, independent of the deleted Contact's id. Keep no
-// name, phone, message text or captured data. The cutoff survives a fresh
+// Minimal replay barrier, independent of the deleted Contact's id: a row for its
+// phone and one for its BSUID, if it had one. Keep no name, phone, BSUID,
+// message text or captured data. The cutoff survives a fresh
 // Contact so late historical events cannot restore earlier content.
 export const contactDeletion = pgTable(
   "contact_deletion",
@@ -38,6 +39,12 @@ export const contact = pgTable(
       .references(() => organization.id, { onDelete: "cascade" }),
     // The Contact's WhatsApp id (wa_id), their phone number in digits.
     phone: text("phone").notNull(),
+    // Meta's business-scoped user id for the Contact (BSUID, ADR 0013), from
+    // the latest event that carried it beside the phone, and when that event
+    // happened. Scoped to the Tenant's business portfolio. Null until Meta
+    // sends one.
+    bsuid: text("bsuid"),
+    bsuidSeenAt: timestamp("bsuid_seen_at", { withTimezone: true }),
     // The WhatsApp profile name, refreshed from each inbound message.
     profileName: text("profile_name"),
     // The name a Member gave the Contact. Shown instead of the profile name and
@@ -54,7 +61,14 @@ export const contact = pgTable(
     need: text("need"),
     ...timestamps(),
   },
-  (t) => [uniqueIndex("contact_tenant_id_phone_unique").on(t.tenantId, t.phone)],
+  (t) => [
+    uniqueIndex("contact_tenant_id_phone_unique").on(t.tenantId, t.phone),
+    // Partial, so that no foreign key can refer to it and changing a BSUID
+    // never waits for an insert that references the Contact (docs/locking.md).
+    uniqueIndex("contact_tenant_id_bsuid_unique")
+      .on(t.tenantId, t.bsuid)
+      .where(sql`${t.bsuid} is not null`),
+  ],
 );
 
 // The single list of Handoff reasons (docs/handoff.md).

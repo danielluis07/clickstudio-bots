@@ -35,7 +35,7 @@ one table in ascending id.
 | --- | --- | --- |
 | 1 | wamid lock (`tenantId:wamid`) | advisory |
 | 2 | Tenant row (`organization`) | `for share` or `for update` |
-| 3 | Contact address lock (`contact:<sha256(tenantId:phone)>`) | advisory |
+| 3 | Contact address lock (`contact:<sha256(tenantId:address)>`), one for the phone and one for the BSUID, in ascending hash | advisory |
 | 4 | Rows owned by the Tenant, from owner to owned. Inbox side: Contact → Conversation → Message → Alert. Tenancy side: Channel, Invitation → User → Member → Alert preference, Knowledge entry, Subscription, Charge, Billing warning | row |
 | 5 | Reply usage row (`bot_reply_usage`, Tenant and month) | row |
 
@@ -48,7 +48,9 @@ Why this order:
   cancellation and deletion hold it `for update` to shut out every writer that
   holds it `for share`.
 - The **Contact address lock** comes before any row about that Contact, so
-  that admission and Contact deletion settle first who wins.
+  that admission and Contact deletion settle first who wins. A Contact has up to
+  two addresses, its phone and its BSUID ([ADR 0013](adr/0013-contacts-known-by-phone-and-bsuid.md)).
+  Both are locked, sorted by hash, before either is used.
 - The **reply usage row** is a counter shared by the whole Tenant. It is taken
   last so it is held for the fewest statements, and nothing waits on another
   lock while holding it.
@@ -230,13 +232,14 @@ Tenant deletion cascades into `subscription`, `subscription_charge` and
 | Lock | Protects | Taken in | Released |
 | --- | --- | --- | --- |
 | wamid lock | Every write about one wamid of a Tenant: giving a sent message its wamid, filing that wamid's echo, recording its delivery status or keeping it as an early status. Without it, an echo or a status can race the send's own answer. | `lockWamid` (`modules/conversations/wamid-lock.ts`), called by `recordSentWamid` and `recordMessageEcho` (`echoes.ts`) and `recordMessageStatus` (`statuses.ts`) | At commit |
-| Contact address lock | Creating and deleting a Contact at one address. A job that started before a deletion either commits first, and is deleted, or reads the deletion barrier and files nothing that predates it. | `lockContact` (`modules/conversations/contact-deletion.ts`), called by `withContactAdmission` and `deleteContact` | At commit |
+| Contact address lock | Creating and deleting a Contact at one address, and moving a BSUID between Contacts. A job that started before a deletion either commits first, and is deleted, or reads the deletion barrier and files nothing that predates it. A deletion that finds another BSUID once it holds the locks starts again in a new transaction, since locking one more address would break the order. | `lockContact` (`modules/conversations/contact-deletion.ts`), called by `withContactAdmission` and `deleteContact` | At commit |
 
 ### Row locks written as `for(...)`
 
 | Site | Lock | Protects |
 | --- | --- | --- |
 | `withContactAdmission`, `contact-deletion.ts` | Tenant row `for share` | Admission against cancellation and Tenant deletion: a job that already resolved a Channel either finishes before cancellation commits, or sees `canceled_at` and files nothing. |
+| `lockBsuidContacts`, `modules/conversations/contact-bsuid.ts` (from `withContactAdmission`, for an event that carries a BSUID) | Contact rows `for no key update`, ascending id: the one with the phone and the one with the BSUID | Moving a BSUID writes two Contacts. Two events that swap BSUIDs between the same two share no address, so the rows are locked in one order before the event's own upsert takes either. Not `for update`, so an insert that references the Contact never waits; the BSUID's unique index is partial for the same reason, since no foreign key can use it. |
 | `acceptInvitation`, `modules/tenancy/onboarding.ts` | Tenant row `for share` | Joining a Tenant against its cancellation or deletion. |
 | `claim` (cancel, reactivate, disconnect), `modules/tenancy/lifecycle.ts` | Tenant row `for update` | Claiming the Tenant lifecycle lease and recording cancellation, against every `for share` holder. |
 | `reactivate`, `lifecycle.ts` | Tenant row `for update` | Clearing `canceled_at` only while the lease token is still this operation's and the recovery window is open. |
@@ -307,8 +310,9 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 
 | Path | Order taken |
 | --- | --- |
-| Inbound message, edit or revoke, imported history, app contact (`withContactAdmission`) | Tenant row (2, share) → Contact address (3) → Contact row, upsert (4) → Conversation row, upsert (4) → `resumeOnContactMessage`/`handOff` on that same Conversation (4) → Message rows (4) → Alert rows of that Conversation (4), a new inbound message only |
-| Echo (`recordMessageEcho`) | wamid (1) → admission in a savepoint: Tenant row (2, share) → Contact address (3) → Contact row → Conversation row `for update` (4) → message insert and early status. An error inside rolls back the whole transaction, so no lock outlives a failure. |
+| Inbound message, edit or revoke, imported history, app contact (`withContactAdmission`) | Tenant row (2, share) → Contact addresses, sorted (3) → with a BSUID, Contact rows `for no key update`, ascending id (4) → Contact row, upsert (4) → Conversation row, upsert (4) → `resumeOnContactMessage`/`handOff` on that same Conversation (4) → Message rows (4) → Alert rows of that Conversation (4), a new inbound message only → with a BSUID, the Contact rows already held (4) |
+| Echo (`recordMessageEcho`) | wamid (1) → admission in a savepoint: Tenant row (2, share) → Contact addresses, sorted (3) → with a BSUID, Contact rows `for no key update`, ascending id (4) → Contact row → Conversation row `for update` (4) → message insert and early status → with a BSUID, the Contact rows already held. An error inside rolls back the whole transaction, so no lock outlives a failure. |
+| A delivery status's BSUID (`recordContactBsuid`), a transaction of its own that commits before the status's, only when it is not the one stored | Tenant row (2, share) → Contact addresses, sorted (3) → Contact rows `for no key update`, ascending id, then written (4) |
 | Delivery status (`recordMessageStatus`) | wamid (1) → Message row, or the early status row (4) |
 | A Bot reply's `failed` status (`recordMessageStatus`) | wamid (1) → Conversation row `for update` (4) → Message row (4) → Handoff on that same Conversation → its Alert rows (4) |
 | Bot or dashboard reply acknowledged (`recordSentWamid`) | wamid (1) → Conversation row `for update` (4) → Message rows (4) → Handoff on that same Conversation → its Alert rows (4), a reply already reported as failed only → reply usage upsert (5), Bot replies only |
@@ -316,7 +320,7 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Pending Bot reply failed (`failPending`) | Conversation row `for update` (4) → Message rows (4) → Handoff on that same Conversation → its Alert rows (4) |
 | Return to the Bot (`resume`) | Conversation rows `for update`, ascending id (4) → Message rows (4) → those same Conversations → return event rows of those that were with the team (4) |
 | Dashboard reply stored (`insertPendingReply`) | New message row → Conversation row (4). The new row is invisible to others, so the Conversation row is the only lock that can wait. |
-| Contact deletion (`deleteContact`) | Contact address (3) → message changes → Contact row → cascade to Conversation → Message, Handoff events, return events, Alerts (4) → inbox events. Message changes are only ever written under this Contact's address lock, and inbox events only by single statements outside any transaction, so nothing that holds one of those rows waits for another lock. |
+| Contact deletion (`deleteContact`) | Contact addresses, sorted (3) → message changes → Contact row → cascade to Conversation → Message, Handoff events, return events, Alerts (4) → inbox events. Message changes are only ever written under this Contact's address lock, and inbox events only by single statements outside any transaction, so nothing that holds one of those rows waits for another lock. |
 | Cancel, disconnect, reactivate (`claim`) | Tenant row `for update` (2) → Channel rows (4) |
 | Member subscription (`claimSubscription`, `finishSubscription`, `finishCanceledSubscription`) | Tenant row `for update` (2) → Channel rows (4) |
 | Invitation (`inviteMember`) | Tenant row `for update` (2) → Invitation rows (4) |
