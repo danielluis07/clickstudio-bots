@@ -277,12 +277,13 @@ its lease:
 | --- | --- | --- |
 | Model calls: the answer, one correction, one continuation after a capture | 3 (`modelCallsPerTurn`) × 10 s (`modelTimeoutMs`) | 30 s |
 | Sends to Meta: the first and two retries | 3 × 15 s (`metaTimeoutMs`) | 45 s |
+| Confirming a [rejected credential](whatsapp-setup.md#channel-health), after the last send | `credentialCheckTimeoutMs` | 5 s |
 | Waits between sends | 1 s + 3 s (`sendRetryDelaysMs`) | 4 s |
-| **Worst case** | | **79 s** |
+| **Worst case** | | **84 s** |
 | `maxDuration`, `app/api/jobs/run-bot-turn/route.ts` | | **110 s** |
 | `botLeaseMs` | | **120 s** |
 
-The 31 s left are for what the worst case does not count: database queries,
+The 26 s left are for what the worst case does not count: database queries,
 inbox notifications, the follow-up job and the allowance warning email (up to
 15 s). They are headroom, not a bound: queries and notifications have no total
 limit. `test/modules/bot/turn-time.test.ts` derives the worst case from these

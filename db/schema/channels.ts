@@ -45,7 +45,8 @@ export const channel = pgTable("channel", {
   // Whether Meta still lets the Channel send (#145). Anything but `healthy`
   // stops new Bot turns: `credential_rejected` and `removed` until the owner
   // reconnects, `banned` until Meta reinstates the account, and `restricted`
-  // until `restrictedUntil`, or for good when Meta gave no end.
+  // until `restrictedUntil`, or until the platform administrator lifts it when
+  // Meta gave no end.
   health: text("health", { enum: channelHealthStates }).notNull().default("healthy"),
   healthChangedAt: timestamp("health_changed_at", { withTimezone: true }),
   // When the platform administrator was alerted about the current health.

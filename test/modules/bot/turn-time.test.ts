@@ -10,7 +10,7 @@ import {
 import type { ChannelRoute } from "@/modules/channels";
 import { botLeaseMs } from "@/modules/conversations";
 import { modelTimeoutMs } from "@/platform/ai-sdk-model";
-import { metaTimeoutMs } from "@/platform/whatsapp";
+import { credentialCheckTimeoutMs, metaTimeoutMs } from "@/platform/whatsapp";
 import { createTestBotRepository } from "@/test/support/bot";
 import { createTestClock } from "@/test/support/clock";
 import { createTestModel } from "@/test/support/model";
@@ -28,7 +28,7 @@ const readMaxDurationMs = () => {
 
 test("the slowest turn fits in its job's time limit, which fits in the Bot lease", () => {
   const modelMs = modelCallsPerTurn * modelTimeoutMs;
-  const sendMs = (sendRetryDelaysMs.length + 1) * metaTimeoutMs;
+  const sendMs = (sendRetryDelaysMs.length + 1) * metaTimeoutMs + credentialCheckTimeoutMs;
   const waitsMs = sendRetryDelaysMs.reduce((total, delay) => total + delay, 0);
   expect(modelMs + sendMs + waitsMs).toBeLessThan(readMaxDurationMs());
   expect(readMaxDurationMs()).toBeLessThan(botLeaseMs);

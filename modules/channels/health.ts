@@ -22,7 +22,7 @@ export const reconnectableHealth = [
 ] as const satisfies readonly ChannelHealth[];
 
 // Each new state alerts the platform administrator once.
-const becomes = (health: ChannelHealth, at: Date, restrictedUntil: Date | null = null) => ({
+export const becomes = (health: ChannelHealth, at: Date, restrictedUntil: Date | null = null) => ({
   health,
   healthChangedAt: at,
   healthAlertedAt: null,

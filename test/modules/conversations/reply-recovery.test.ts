@@ -13,7 +13,7 @@ import {
   replyAnswerDeadlineMs,
 } from "@/modules/conversations";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
-import { metaTimeoutMs } from "@/platform/whatsapp";
+import { credentialCheckTimeoutMs, metaTimeoutMs } from "@/platform/whatsapp";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestNotifier, type TestNotifier } from "@/test/support/notifier";
@@ -235,7 +235,7 @@ test("the tRPC route's time limit fits Meta's answer and ends well before a repl
   );
   const seconds = source.match(/^export const maxDuration = (\d+);\r?$/m)?.[1];
   if (!seconds) throw new Error("the tRPC route must export a literal maxDuration");
-  expect(metaTimeoutMs).toBeLessThan(Number(seconds) * 1_000);
+  expect(metaTimeoutMs + credentialCheckTimeoutMs).toBeLessThan(Number(seconds) * 1_000);
   // The margin: a commit already on its way, and clock skew between functions.
   expect(Number(seconds) * 1_000 + 30_000).toBeLessThanOrEqual(replyAnswerDeadlineMs);
 });

@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { channel, member, organization, user } from "@/db/schema";
+import { channel, member, memberActivity, organization, user } from "@/db/schema";
 import {
   channelSignal,
+  createChannelRestrictions,
   createChannelService,
   recordAccountUpdate,
   recordCredentialRejected,
@@ -90,6 +92,7 @@ beforeAll(async () => {
     { id: "owner", name: "Owner", email: "owner@example.com" },
     { id: "attendant", name: "Attendant", email: "attendant@example.com" },
     { id: "other", name: "Other owner", email: "other@example.com" },
+    { id: "admin", name: "Admin", email: "admin@example.com", role: "admin" },
   ]);
   await db.insert(organization).values([
     { id: "tenant-a", name: "Tenant A", slug: "a" },
@@ -425,5 +428,100 @@ describe("Channel health", () => {
       { kind: "channel_unhealthy", operation: "restricted" },
       { kind: "channel_unhealthy", operation: "removed" },
     ]);
+  });
+});
+
+describe("Restrictions without an end", () => {
+  const restrictions = () => createChannelRestrictions({ db, clock });
+  const activity = () =>
+    db.select().from(memberActivity).where(eq(memberActivity.action, "channel.restriction_lifted"));
+  const restrict = async (until: Date | null) => {
+    const { service } = harness();
+    await service.connect(owner, { code: "signup-code", wabaId: "200" });
+    const route = (await service.resolvePhoneNumber("300"))!;
+    await recordAccountUpdate(db, route, { kind: "restricted", until }, clock.now());
+    return { service, route };
+  };
+
+  test("only a platform administrator lists and lifts them", async () => {
+    const { service } = await restrict(null);
+    for (const actorId of ["owner", "missing"]) {
+      expect(await restrictions().list(actorId)).toEqual({ ok: false, error: "forbidden" });
+      expect(await restrictions().lift(actorId, "tenant-a")).toEqual({
+        ok: false,
+        error: "forbidden",
+      });
+    }
+    expect(await service.getChannel(owner)).toMatchObject({ health: "restricted" });
+    expect(await activity()).toEqual([]);
+  });
+
+  test("the sweep never lifts one; the administrator does, once, with an activity entry", async () => {
+    const { service } = await restrict(null);
+    const restrictedAt = clock.now();
+    clock.advance(365 * 24 * 60 * 60_000);
+    await sweepChannelHealth({ db, clock });
+    expect(await service.getChannel(owner)).toMatchObject({ health: "restricted" });
+
+    expect(await restrictions().list("admin")).toEqual({
+      ok: true,
+      channels: [
+        {
+          tenantId: "tenant-a",
+          tenantName: "Tenant A",
+          displayPhoneNumber: "+55 11 99999-0000",
+          restrictedAt,
+        },
+      ],
+    });
+    expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+      ok: true,
+      tenantName: "Tenant A",
+    });
+    expect(await service.getChannel(owner)).toMatchObject({ health: "healthy" });
+    expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+    expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+      ok: false,
+      error: "not_restricted",
+    });
+    expect(await activity()).toEqual([
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        actorUserId: "admin",
+        subjectId: null,
+        occurredAt: clock.now(),
+      }),
+    ]);
+  });
+
+  test("a restriction with an end, or another state, is neither listed nor lifted", async () => {
+    const { service, route } = await restrict(new Date(clock.now().getTime() + 60_000));
+    const refuses = async (health: "restricted" | "banned") => {
+      expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+      expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+        ok: false,
+        error: "not_restricted",
+      });
+      expect(await service.getChannel(owner)).toMatchObject({ health });
+    };
+    await refuses("restricted");
+    await recordAccountUpdate(db, route, { kind: "banned" }, clock.now());
+    await refuses("banned");
+  });
+
+  test("a Channel of a canceled Tenant is neither listed nor lifted", async () => {
+    await restrict(null);
+    const setCanceledAt = (canceledAt: Date | null) =>
+      db.update(organization).set({ canceledAt }).where(eq(organization.id, "tenant-a"));
+    await setCanceledAt(clock.now());
+    try {
+      expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+      expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+        ok: false,
+        error: "not_restricted",
+      });
+    } finally {
+      await setCanceledAt(null);
+    }
   });
 });

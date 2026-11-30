@@ -14,7 +14,11 @@ import { createBilling } from "@/modules/billing";
 import { createMercadoPagoGateway } from "@/platform/mercado-pago";
 import { createMercadoPagoWebhookRoute } from "@/server/mercado-pago-webhook";
 import { pruneSignInAttempts } from "@/modules/identity";
-import { createChannelService, sweepChannelHealth } from "@/modules/channels";
+import {
+  createChannelRestrictions,
+  createChannelService,
+  sweepChannelHealth,
+} from "@/modules/channels";
 import {
   createContactDeletion,
   createConversationRepository,
@@ -116,6 +120,8 @@ export const channelService = createChannelService({
   ...base,
   getWhatsApp: createWhatsAppGateway,
 });
+
+export const channelRestrictions = createChannelRestrictions(base);
 
 export const knowledgeBaseEditor = createKnowledgeBaseEditor(base);
 

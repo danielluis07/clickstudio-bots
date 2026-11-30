@@ -1,6 +1,7 @@
 import { AdminTrials } from "@/components/admin/admin-trials";
 import { CreateTenantForm } from "@/components/admin/create-tenant-form";
 import { OwnerlessTenants } from "@/components/admin/ownerless-tenants";
+import { RestrictedChannels } from "@/components/admin/restricted-channels";
 import { tenantOnboarding } from "@/server/services";
 
 export async function AdminTenants({ actorId }: { actorId: string }) {
@@ -25,6 +26,7 @@ export async function AdminTenants({ actorId }: { actorId: string }) {
         />
       </section>
       <OwnerlessTenants tenants={tenants} />
+      <RestrictedChannels actorId={actorId} />
       <AdminTrials actorId={actorId} />
     </div>
   );

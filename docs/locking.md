@@ -94,6 +94,10 @@ Recording made these actions transactions where they were single statements:
 (one Invitation row), pausing the Bot (the Channel row) and the three settings
 saves (one settings upsert). Each still takes one row lock.
 
+Lifting a Channel's restriction (`createChannelRestrictions`) updates one Channel
+row in a transaction, reads the Tenant's name without a lock, then inserts its
+entry. It holds that one row lock.
+
 ### Handoff events
 
 Every Handoff that changes hands ends with an insert into `handoff_event`

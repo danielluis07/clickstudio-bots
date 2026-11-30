@@ -31,6 +31,7 @@ back.
 | `bot.paused`, `bot.unpaused` | Member | none | Pausing and resuming the Bot |
 | `business_profile.saved`, `behaviour_settings.saved`, `capture_settings.saved`, `link_settings.saved` | Owner | none | Saving settings |
 | `trial.extended` | Administrator | none | Extending a Tenant's Trial from `/admin` |
+| `channel.restriction_lifted` | Administrator | none | "Encerrar restrição" on `/admin`: ending a Channel's restriction that Meta gave no end ([Channel health](whatsapp-setup.md#lifting-a-restriction-without-an-end)) |
 
 The actor is a user id, so it also covers the administrator, who has no
 Member row. Returns to the Bot that no one made (a Contact's message after a

@@ -609,4 +609,70 @@ describe("WhatsApp adapter", () => {
       expect(await send(fetch)).not.toBeInstanceOf(CredentialRejectedError);
     }
   });
+
+  describe("confirming a refusal read as a credential problem", () => {
+    const context = { tenantId: "tenant-a", wabaId: "200", phoneNumberId: "300" };
+    const credential = createWhatsAppTokenCipher(
+      options.activeKeyVersion,
+      options.encryptionKeys,
+    ).encrypt(accessToken, context);
+    const metaError = (status: number, code?: number, subcode?: number) =>
+      Response.json({ error: { message: accessToken, code, error_subcode: subcode } }, { status });
+    const send = async (read: () => Response, refusal = metaError(403, 200)) => {
+      const requests: { url: string; init?: RequestInit }[] = [];
+      const error = await createWhatsAppAdapter({
+        ...options,
+        async fetch(url, init) {
+          requests.push({ url: String(url), init });
+          return init?.method === "POST" ? refusal : read();
+        },
+      })
+        .sendText({ ...context, credential, to: "5511988887777", text: "Oi" })
+        .catch((thrown: unknown) => thrown);
+      return { error, requests };
+    };
+
+    test("reads the Channel's own number with the same token", async () => {
+      const { error, requests } = await send(() => metaError(401, 190));
+      expect(error).toBeInstanceOf(CredentialRejectedError);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].url).toBe("https://graph.facebook.com/v26.0/300?fields=id");
+      expect(requests[1].init?.headers).toEqual({ Authorization: `Bearer ${accessToken}` });
+    });
+
+    test("is confirmed when Meta also refuses the read, or no longer shows the number", async () => {
+      for (const read of [
+        () => metaError(401, 0),
+        () => metaError(403, 10),
+        () => metaError(403, 200),
+        () => metaError(400, 100, 33),
+      ])
+        expect((await send(read)).error).toBeInstanceOf(CredentialRejectedError);
+    });
+
+    test("is not confirmed when the read succeeds or fails for another reason, and is never retryable", async () => {
+      for (const read of [
+        () => Response.json({ id: "300" }),
+        () => metaError(429, 190),
+        () => metaError(503, 200),
+        () => metaError(400, 100),
+        () => metaError(400, 131000),
+        () => new Response("Unauthorized", { status: 401 }),
+        () => {
+          throw new DOMException("timed out", "TimeoutError");
+        },
+      ]) {
+        const { error } = await send(read, metaError(500, 0));
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(CredentialRejectedError);
+        expect(error).not.toBeInstanceOf(RetryableError);
+        expect(String((error as Error).message)).not.toContain(accessToken);
+      }
+    });
+
+    test("another failed send reads nothing", async () => {
+      for (const refusal of [metaError(400, 100), metaError(429), metaError(503, 1)])
+        expect((await send(() => metaError(401, 190), refusal)).requests).toHaveLength(1);
+    });
+  });
 });
