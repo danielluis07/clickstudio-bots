@@ -212,6 +212,37 @@ describe("Mercado Pago gateway", () => {
     expect(ids.slice(-2)).toEqual(["2", "0"]);
   });
 
+  test("a search of several requests stops as soon as it is told to", async () => {
+    const { gateway, requests } = gatewayAnswering(() =>
+      Response.json({
+        paging: { total: 500, limit: 1 },
+        results: [
+          {
+            id: "other",
+            preapproval_id: preapproval.id,
+            date_created: preapproval.date_created,
+          },
+        ],
+      }),
+    );
+    const onlyOne = () => {
+      requests.length = 0;
+      return () => {
+        if (requests.length) throw new Error("Out of time");
+      };
+    };
+    const by = { payerEmail: "dona@sorriso.example", externalReference: "tenant_1" };
+
+    await expect(gateway.searchSubscriptions(by, onlyOne())).rejects.toThrow("Out of time");
+    expect(requests).toHaveLength(1);
+    await expect(gateway.fetchPaymentIds(preapproval.id, onlyOne())).rejects.toThrow("Out of time");
+    expect(requests).toHaveLength(1);
+    await expect(gateway.fetchLatestAuthorizedPayment(preapproval.id, onlyOne())).rejects.toThrow(
+      "Out of time",
+    );
+    expect(requests).toHaveLength(1);
+  });
+
   test("fetches and cancels a preapproval", async () => {
     const { gateway, requests } = gatewayAnswering((request) =>
       Response.json(

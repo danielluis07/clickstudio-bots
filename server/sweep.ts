@@ -52,7 +52,8 @@ export const createSweepRoute = ({
   diagnostics,
 }: {
   config: { verifier: QStashVerifier; url: string } | null;
-  tasks: readonly MaintenanceTask[];
+  // Made anew for each run.
+  tasks: () => readonly MaintenanceTask[];
   diagnostics?: Diagnostics;
 }) => ({
   async POST(request: Request) {
@@ -61,7 +62,7 @@ export const createSweepRoute = ({
     if ((await readVerifiedBody(request, config)) === null)
       return new Response(null, { status: 401, headers });
     // A sweep task only fails unexpectedly (its database or queue is down).
-    return runMaintenanceTasks(tasks, (error, operation) =>
+    return runMaintenanceTasks(tasks(), (error, operation) =>
       reportError(diagnostics, "sweep_task_failed", error, { operation }),
     );
   },

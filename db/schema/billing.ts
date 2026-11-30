@@ -1,5 +1,5 @@
-import { isNull } from "drizzle-orm";
-import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { isNull, sql } from "drizzle-orm";
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization } from "@/db/schema/tenancy";
 import { id, timestamps } from "@/db/columns";
 
@@ -117,6 +117,19 @@ export const subscriptionCharge = pgTable(
     ...timestamps(),
   },
   (t) => [index("subscription_charge_tenant_charged_at_idx").on(t.tenantId, t.chargedAt)],
+);
+
+// What one sweep run tells the next about its time for Mercado Pago, in its one
+// row (#297): how many runs in a row ran out of it, and the task that got
+// nothing done, which starts the next run.
+export const billingSweep = pgTable(
+  "billing_sweep",
+  {
+    id: text("id").primaryKey().default("sweep"),
+    spentRuns: integer("spent_runs").notNull(),
+    firstTask: text("first_task"),
+  },
+  (t) => [check("billing_sweep_single_row", sql`${t.id} = 'sweep'`)],
 );
 
 // In the order the sweep sends them.

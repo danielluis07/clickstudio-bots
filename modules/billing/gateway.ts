@@ -77,7 +77,12 @@ export type SubscriptionGateway = {
   // The ids of the Subscriptions with exactly that reference, whatever their
   // status. `payerEmail` finds them sooner. One just created may not be found
   // yet.
-  searchSubscriptions(by: { payerEmail: string; externalReference: string }): Promise<string[]>;
+  // Like the other two that may take several requests, it calls `beforeRequest`
+  // before each, and stops if that throws.
+  searchSubscriptions(
+    by: { payerEmail: string; externalReference: string },
+    beforeRequest?: () => void,
+  ): Promise<string[]>;
   updateSubscription(id: string, change: { status: "cancelled" }): Promise<ProviderSubscription>;
   // Replaces the card that pays the Subscription; the amount and the charge
   // date stay. `resume` also reactivates a paused one. A refused card or
@@ -92,7 +97,8 @@ export type SubscriptionGateway = {
   // notification.
   fetchLatestAuthorizedPayment(
     subscriptionId: string,
+    beforeRequest?: () => void,
   ): Promise<{ subscriptionId: string; paymentId: string | null } | null>;
   // The payments of all of a Subscription's monthly charges, oldest first.
-  fetchPaymentIds(subscriptionId: string): Promise<string[]>;
+  fetchPaymentIds(subscriptionId: string, beforeRequest?: () => void): Promise<string[]>;
 };

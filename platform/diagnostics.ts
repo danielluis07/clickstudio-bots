@@ -84,6 +84,7 @@ export const diagnosticKinds = [
   "billing_preapproval_cancelled",
   "billing_duplicate_charged",
   "billing_attempt_unsettled",
+  "billing_sweep_out_of_time",
 ] as const;
 
 export type DiagnosticKind = (typeof diagnosticKinds)[number];
@@ -101,6 +102,7 @@ export const conditionKinds = [
   "billing_preapproval_cancelled",
   "billing_duplicate_charged",
   "billing_attempt_unsettled",
+  "billing_sweep_out_of_time",
 ] as const satisfies readonly DiagnosticKind[];
 
 export type Diagnostic = {
