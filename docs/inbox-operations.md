@@ -375,13 +375,20 @@ the alerts matter most then. Each run:
    Schedule and allowance are per Tenant, so a skip leaves that Tenant's other
    Conversations out of the run, which scans up to three pages. Canceled
    Tenants are left out of lease recovery.
-9. Returns to the Bot up to 100 Handoffs, oldest first, with no message from
-   either side for 24 hours, a whole service window. They stay on the waiting
-   list, and their backlog is settled as after **Devolver ao Bot**. See
-   [Resuming](handoff.md#resuming).
-   Then (`send-billing-warnings`) emails owners whose Trial is ending, charge
-   failed or Bot was Suspended, up to 50 emails. See
-   [Warnings](billing.md#warnings).
+9. Fails up to 100 dashboard replies, oldest first, still pending without a
+   wamid two minutes after they were sent (`replyAnswerDeadlineMs`), and pings
+   the inbox, which then shows **Não enviada**. The tRPC route's `maxDuration`
+   is 60 seconds, so Meta's answer can no longer arrive by then. The reply is
+   never resent: it may have reached the Contact, as any send that timed out.
+   Canceled Tenants are left out. App echoes keep waiting: one is unresolved
+   only while a Bot reply awaits its wamid, and that reply's outcome settles it.
+10. Returns to the Bot up to 100 Handoffs, oldest first, with no message from
+    either side for 24 hours, a whole service window. They stay on the waiting
+    list, and their backlog is settled as after **Devolver ao Bot**. See
+    [Resuming](handoff.md#resuming).
+    Then (`send-billing-warnings`) emails owners whose Trial is ending, charge
+    failed or Bot was Suspended, up to 50 emails. See
+    [Warnings](billing.md#warnings).
 
 The first two alerts repeat on every sweep while the condition holds; Sentry
 groups them into one issue per kind (and Tenant), so its issue alert fires once.

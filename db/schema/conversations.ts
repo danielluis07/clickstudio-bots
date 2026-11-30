@@ -294,11 +294,14 @@ export const message = pgTable(
     index("message_conversation_id_sent_at_idx").on(t.conversationId, t.sentAt),
     // The home page's stats: a Tenant's messages in a period.
     index("message_tenant_id_sent_at_idx").on(t.tenantId, t.sentAt),
-    // The sweep's scans across all Tenants: Bot replies stuck before Meta
-    // answered, and Contact messages no Bot reply has covered yet.
+    // The sweep's scans across all Tenants: Bot and dashboard replies stuck
+    // before Meta answered, and Contact messages no Bot reply has covered yet.
     index("message_pending_bot_reply_created_at_idx")
       .on(t.createdAt)
       .where(sql`${t.origin} = 'bot' and ${t.status} = 'pending' and ${t.wamid} is null`),
+    index("message_pending_dashboard_reply_sent_at_idx")
+      .on(t.sentAt)
+      .where(sql`${t.origin} = 'dashboard' and ${t.status} = 'pending' and ${t.wamid} is null`),
     index("message_unanswered_contact_sent_at_idx")
       .on(t.sentAt)
       .where(sql`${t.origin} = 'contact' and ${t.imported} = false and ${t.botAnswered} = false`),

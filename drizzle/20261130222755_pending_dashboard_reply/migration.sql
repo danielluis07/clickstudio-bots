@@ -1,0 +1,1 @@
+CREATE INDEX "message_pending_dashboard_reply_sent_at_idx" ON "message" ("sent_at") WHERE "origin" = 'dashboard' and "status" = 'pending' and "wamid" is null;

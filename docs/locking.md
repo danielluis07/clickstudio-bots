@@ -126,6 +126,17 @@ unique key besides a fresh id, and adds no rank. Deleting a Conversation
 cascades to its return events, which wait for nothing the Conversation row
 did not already wait for.
 
+### Dashboard replies left pending
+
+The sweep's `failUnansweredReplies` (`modules/conversations/reply-recovery.ts`)
+fails each such reply with a single-statement `UPDATE` of one Message row
+(rank 4), outside any transaction, and notifies after it. It holds nothing while
+it waits, so it adds no rank and takes no Conversation lock: it changes neither
+the Conversation nor its echoes. The `UPDATE` repeats that it is pending without a
+wamid, so a reply that got its wamid or failed meanwhile is left alone. No lease is
+needed: the tRPC route's `maxDuration` ends the sending function well before
+`replyAnswerDeadlineMs`.
+
 ### Alerts
 
 Alerts ([ADR 0010](adr/0010-alerts-stored-per-member-and-written-with-their-event.md),

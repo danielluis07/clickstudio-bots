@@ -16,9 +16,9 @@ import { notifyAlerts, notifyInbox, type AlertPing } from "@/platform/notifier";
 // Bounds each recovery scan; the next sweep continues where it stopped.
 const recoveryBatch = 100;
 
-// A canceled Tenant resolves no ChannelRoute, so recovery could never clear
-// its leases; left in the scan, they would fill every batch.
-const tenantActive = (tenantId: typeof conversation.tenantId | typeof message.tenantId) =>
+// A canceled Tenant resolves no ChannelRoute, so recovery could never settle
+// its rows; left in a scan, they would fill every batch.
+export const tenantActive = (tenantId: typeof conversation.tenantId | typeof message.tenantId) =>
   sql`not exists(select 1 from ${organization} where ${organization.id} = ${tenantId}
     and ${organization.canceledAt} is not null)`;
 
