@@ -36,7 +36,7 @@ one table in ascending id.
 | 1 | wamid lock (`tenantId:wamid`) | advisory |
 | 2 | Tenant row (`organization`) | `for share` or `for update` |
 | 3 | Contact address lock (`contact:<sha256(tenantId:address)>`), one for each address, in ascending hash | advisory |
-| 4 | Rows owned by the Tenant, from owner to owned. Inbox side: Contact → Conversation → Message → Alert. Tenancy side: Channel, Invitation → User → Member → Alert preference, Knowledge entry, Subscription, Charge, Billing warning | row |
+| 4 | Rows owned by the Tenant, from owner to owned. Inbox side: Contact → Conversation → Message → Alert. Tenancy side: Channel, Invitation → User → Member → Alert preference, Knowledge entry, Subscription, Subscription attempt, Charge, Billing warning | row |
 | 5 | Reply usage row (`bot_reply_usage`, Tenant and month) | row |
 
 Why this order:
@@ -187,13 +187,40 @@ transaction, then inserts its activity entry, which waits for nothing
 and no other lock.
 
 Subscriptions (`modules/billing/subscriptions.ts`) take no lock across a
-Mercado Pago call. `subscribe` creates the `preapproval` first, then stores it
-with one `INSERT ... ON CONFLICT (tenant_id) DO UPDATE ... WHERE status =
-'cancelled'` outside any transaction. Its foreign key takes `for key share` on
-the Tenant row (rank 2), and a conflict locks the Tenant's `subscription` row
-(rank 4); the statement holds nothing else and ends at once. Of two subscribes
-at once, the second waits for the first's row and then skips it, and its
-`preapproval` is cancelled after the statement. A Mercado Pago notification, and
+Mercado Pago call. Which `preapproval` is the Tenant's, and which are unwanted,
+is decided only in `withTenant` (`modules/billing/attempts.ts`): a short
+transaction that locks the Tenant row `for update` (rank 2), reads the Tenant's
+`subscription` and does one of four things. `store` writes the `subscription`
+row, then the attempt of the one it replaces, and then the Tenant row it already
+holds. `renounce` marks its one attempt unwanted. `disown` writes the
+`subscription` row's `disowned_at`. `attemptOf` inserts an attempt for a
+`preapproval` that has none (all rank 4). The Tenant row serialises all four,
+and Tenant deletion with them, so inserting the same `mercado_pago_id`
+twice never races, and one that finds the Tenant gone adopts nothing. Each
+locks at most one row of each table.
+It is `for update` because two of these under `for share` could both find no
+Subscription. Holding it, they wait only for single statements on those rows,
+which hold nothing else.
+Every other write of a Subscription attempt is one statement on one row outside
+any transaction: recording it, noting its `preapproval`, opening it again,
+`checked_at`, and closing it. Recording one takes `for key share` on the Tenant
+row (rank 2). Its `reference` and its `preapproval`'s id are each unique.
+`attemptOf`'s insert waits for a single statement that is writing the same one,
+holding the Tenant row, and then does nothing (`ON CONFLICT DO NOTHING`); that
+statement waits for nothing `attemptOf` holds, since it doesn't write the
+Tenant's key.
+`subscribe` records its attempt, creates the `preapproval`, notes its id, calls
+`store`, and then closes the attempt, or calls `renounce` and cancels it at
+Mercado Pago. Settling an attempt (a notification, the sweep's
+`settle-subscription-attempts`, or the next subscribe) takes no lease: several
+may settle the same `preapproval` at once, `store` lets only one be the
+Tenant's, `renounce` keeps one that is by then, and a cancel that finds it cancelled counts as done. Between those,
+it re-reads Mercado Pago and writes as a notification does: the `subscription`
+row (its own, and the stored one it re-reads or cancels), the Charges, and the
+one Tenant row's `suspended_at` (rank 2), each a single statement outside any
+transaction. The attempt is closed last, so one interrupted halfway is settled
+again.
+A Mercado Pago notification, and
 the sweep's reconciliation of each Subscription it re-reads, write with
 single `UPDATE`s outside any transaction, after the Mercado Pago call that
 fed them: the `subscription` row (rank 4: its state, its Grace period, its
@@ -205,10 +232,9 @@ Changing the card (`changeCard`) also calls Mercado Pago first, then writes
 the `subscription` row's card with one `UPDATE` outside any transaction, then
 applies the returned state as a notification would.
 Cancelling (`cancelSubscription`, and `cancelForCanceledTenants` for canceled
-Tenants) re-reads and applies the `preapproval` as a notification would, then
-writes the `subscription` row's `paid_until` (and, for canceled Tenants,
-`reconciled_at`) with single `UPDATE`s outside any transaction, then calls
-Mercado Pago and applies the returned state. The canceled-Tenant query joins
+Tenants, which first writes `reconciled_at`) calls `disown`, then re-reads and applies the `preapproval` as a notification would, then
+writes the `subscription` row's `paid_until` with a single `UPDATE` outside any
+transaction, then calls Mercado Pago and applies the returned state. The canceled-Tenant query joins
 `organization` without locking it.
 Each payment a notification or the sweep's reconciliation applies is first
 stored as a Charge with one `INSERT ... ON CONFLICT (mercado_pago_id) DO
@@ -228,8 +254,8 @@ the unique key for the first statement and then skips it; no lower lock
 serialises them, and none is needed, since neither holds anything the other
 waits for. Each statement holds nothing else and ends at
 once. The row has no foreign key to the User.
-Tenant deletion cascades into `subscription`, `subscription_charge` and
-`billing_warning` under the Tenant row it already holds `for update`.
+Tenant deletion cascades into `subscription_attempt`, `subscription`,
+`subscription_charge` and `billing_warning` under the Tenant row it already holds `for update`.
 
 ## Every lock
 
@@ -253,7 +279,7 @@ Tenant deletion cascades into `subscription`, `subscription_charge` and
 | `claimSubscription`, `modules/channels/repository.ts` | Tenant row `for update` | Claiming the Tenant lifecycle lease for a Member's subscription. |
 | `finishSubscription`, `channels/repository.ts` | Tenant row `for update` | Releasing that lease, or keeping it to unsubscribe, with no cancellation slipping in between the check and the release. |
 | `finishCanceledSubscription`, `channels/repository.ts` | Tenant row `for update` | Recording the compensating unsubscribe and releasing the lease. |
-| `pruneCanceledTenants`, `modules/tenancy/retention.ts` | Tenant row `for update` | Rechecking that the Tenant is still past recovery and holds no live lease before deleting it. |
+| `pruneCanceledTenants`, `modules/tenancy/retention.ts` | Tenant row `for update` | Rechecking that the Tenant is still past recovery, holds no live lease, and has no Subscription that isn't cancelled nor open Subscription attempt, before deleting it. |
 | `pruneCanceledTenants`, `retention.ts` | User rows `for update`, ascending id | Deciding which of the Tenant's Users are no longer needed by any Tenant or role. |
 | `inviteMember`, `modules/tenancy/members.ts` | Tenant row `for update` | The seat count: two invitations at once cannot both take the last seat. |
 | `resendOwnerInvitation`, `modules/tenancy/onboarding.ts` | Tenant row `for update` | Replacing the owner's invitation against its acceptance, cancellation, deletion and another resend: an acceptance either commits first, and the resend sees the owner, or finds its invitation canceled. |
@@ -265,6 +291,7 @@ Tenant deletion cascades into `subscription`, `subscription_charge` and
 | `reserve`, `bot-reservation.ts` | Message rows `for update` (the snapshot's unanswered Contact messages) | That the snapshot is still unanswered when the Bot reply is reserved: a Member's resume cannot settle it at the same moment. |
 | `resume`, `modules/conversations/handoff.ts` | Conversation rows `for update`, ascending id | Returning one or many Conversations to the Bot. The order keeps bulk returns from deadlocking with each other. |
 | `reserve` (allowance), `modules/bot/allowance.ts` | Reply usage row `for update` | The monthly reply allowance: the counter and the pending reservations are read together, so concurrent turns cannot overshoot. |
+| `withTenant`, `modules/billing/attempts.ts` (from `store`, `renounce`, `disown` and `attemptOf`) | Tenant row `for update` | Which `preapproval` is the Tenant's Subscription and which are unwanted, against another decision about the same Tenant and against its deletion. |
 
 ### Leases
 
@@ -335,7 +362,9 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Owner invitation resent (`resendOwnerInvitation`) | Tenant row `for update` (2) → Invitation rows → the administrator's User row, `for key share` through the new Invitation's foreign key (4) |
 | Invitation accepted (`acceptInvitation`) | Tenant row `for share` (2) → Invitation row → new User → new Member (4) |
 | Knowledge entry saved or imported from a file (`saveWithinCap`) | Tenant row `for update` (2) → Knowledge entry (4) |
-| Subscription stored (`subscribe`'s upsert, one statement outside a transaction) | Tenant row `for key share` through the foreign key (2) → the Tenant's Subscription row on a conflict (4) |
+| Subscription stored (`store`: subscribing, or adopting from a notification, the sweep or a retry) | Tenant row `for update` (2) → Subscription row, upsert (4) → the replaced Subscription's attempt row (4) → that same Tenant row |
+| A `preapproval` given up (`renounce`), or one with no attempt recorded (`attemptOf`) | Tenant row `for update` (2) → its Subscription attempt row (4) |
+| A Subscription being cancelled (`disown`) | Tenant row `for update` (2) → Subscription row (4) |
 
 ### Exceptions
 
@@ -371,6 +400,14 @@ including Conversations, Messages and the reply usage row, which breaks rank
 
 If a path that writes to a canceled Tenant without a route or scope is ever
 added, it must lock the Tenant row `for share` first, as admission does.
+Adopting a `preapproval` is such a path: a notification or the sweep may store a
+Subscription for a canceled Tenant, and `withTenant` locks its row `for update`.
+Cancelling a canceled Tenant's Subscription calls `disown`, which locks it too.
+Billing's other writes for a canceled Tenant are single statements that each
+lock one row and hold nothing while they wait, so they need none. Deletion also
+leaves a Tenant with an open Subscription attempt or a Subscription that isn't
+cancelled for a later day. It reads both after locking the Tenant row, in
+statements of their own, so it sees what was committed while it waited.
 
 ## Adding a lock
 

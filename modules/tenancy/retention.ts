@@ -7,6 +7,8 @@ import {
   memberActivity,
   organization,
   session,
+  subscription,
+  subscriptionAttempt,
   user,
   verification,
 } from "@/db/schema";
@@ -40,6 +42,20 @@ export const pruneCanceledTenants = async (db: Database, clock: Clock) => {
         .where(and(eq(organization.id, tenantId), expired))
         .for("update");
       if (!tenant) return false;
+      // Deleting it would forget a preapproval that may still charge the card.
+      // The sweep cancels or settles it first (#292). Read after the lock, in a
+      // statement of its own, so one adopted while waiting for it is seen.
+      const [charging] = await tx
+        .select({ id: subscription.id })
+        .from(subscription)
+        .where(and(eq(subscription.tenantId, tenantId), ne(subscription.status, "cancelled")))
+        .limit(1);
+      const [unsettled] = await tx
+        .select({ id: subscriptionAttempt.id })
+        .from(subscriptionAttempt)
+        .where(and(eq(subscriptionAttempt.tenantId, tenantId), isNull(subscriptionAttempt.outcome)))
+        .limit(1);
+      if (charging || unsettled) return false;
       const identities = await tx
         .select({ id: user.id, email: user.email })
         .from(user)

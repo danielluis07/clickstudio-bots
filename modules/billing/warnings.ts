@@ -8,7 +8,8 @@ import {
   subscription,
   user,
 } from "@/db/schema";
-import { cancelledStatus, hasActiveSubscription } from "@/modules/billing/subscriptions";
+import { cancelledStatus } from "@/modules/billing/provider-status";
+import { hasActiveSubscription } from "@/modules/billing/subscriptions";
 import { billingWarningEmail, type BillingWarningKind } from "@/modules/billing/warning-emails";
 import type { Clock } from "@/platform/clock";
 import type { Mailer } from "@/platform/mailer";

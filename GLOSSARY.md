@@ -126,6 +126,10 @@ _Avoid_: Free period, test, demo
 A Tenant's standing agreement to pay for the Plan every month by credit card, set up and cancelled only by its owner.
 _Avoid_: Payment, signature, membership, plan
 
+**Subscription attempt**:
+One try by an owner to subscribe, recorded before Mercado Pago is asked, so that whatever it creates there is found even when the answer never arrives. One made for a Tenant that we have no record of is recorded when it is found.
+_Avoid_: Order, checkout, request
+
 **Charge**:
 One attempt by Mercado Pago to take a Subscription's monthly price from the card, approved or refused, and later perhaps refunded. A refused Charge that is retried is a new Charge. The owner sees every Charge in the payment history.
 _Avoid_: Payment, invoice, transaction

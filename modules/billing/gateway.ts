@@ -16,9 +16,13 @@ export type ProviderSubscription = {
   // When the provider last changed it, so an older read never overwrites a
   // newer one.
   modifiedAt: Date;
+  createdAt: Date;
   // The card's brand as the provider names it (`visa`, `master`, …), when it
   // says. The provider never returns the card's last digits.
   cardBrand: string | null;
+  // As given when it was created. Another application's Subscription on the
+  // same account has its own, or none.
+  externalReference: string | null;
 };
 
 export type ProviderPayment = {
@@ -32,8 +36,8 @@ export type ProviderPayment = {
   approvedAt: Date | null;
   // The Subscription the payment charged, when the payment names it.
   subscriptionId: string | null;
-  // The payment's external reference: a Tenant's id on our Subscriptions'
-  // charges, when the provider copies it there.
+  // The payment's external reference: its Subscription's, when the provider
+  // copies it there.
   externalReference: string | null;
   // When the provider last changed it (a refund, say), so an older read
   // never overwrites a newer one.
@@ -48,18 +52,29 @@ export type NewProviderSubscription = {
   // The first charge; null charges now.
   startDate: Date | null;
   reason: string;
-  // The Tenant's id, to find the Subscription in the provider's panel.
+  // Names the Tenant and the attempt, to recognise a Subscription whose
+  // answer never arrived.
   externalReference: string;
+  // The attempt's own. The provider may ignore it.
+  idempotencyKey: string;
   backUrl: string;
 };
 
 export type SubscriptionGateway = {
   // Monthly, in BRL. A refused card or request is `rejected`; an unreachable
-  // provider throws.
+  // provider throws, and so does any answer that doesn't say whether it was
+  // created.
   createSubscription(
     subscription: NewProviderSubscription,
   ): Promise<{ ok: true; subscription: ProviderSubscription } | { ok: false; error: "rejected" }>;
   fetchSubscription(id: string): Promise<ProviderSubscription>;
+  // The same, or null when the provider has no such Subscription or won't
+  // show it to us (another application's).
+  findSubscription(id: string): Promise<ProviderSubscription | null>;
+  // The ids of the Subscriptions with exactly that reference, whatever their
+  // status. `payerEmail` finds them sooner. One just created may not be found
+  // yet.
+  searchSubscriptions(by: { payerEmail: string; externalReference: string }): Promise<string[]>;
   updateSubscription(id: string, change: { status: "cancelled" }): Promise<ProviderSubscription>;
   // Replaces the card that pays the Subscription; the amount and the charge
   // date stay. `resume` also reactivates a paused one. A refused card or
@@ -77,4 +92,6 @@ export type SubscriptionGateway = {
   fetchLatestAuthorizedPayment(
     subscriptionId: string,
   ): Promise<{ subscriptionId: string; paymentId: string | null } | null>;
+  // The payments of all of a Subscription's monthly charges, oldest first.
+  fetchPaymentIds(subscriptionId: string): Promise<string[]>;
 };

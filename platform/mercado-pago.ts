@@ -27,6 +27,12 @@ const resourceId = (id: string) => {
 const centsOf = (amount: number) => Math.round(amount * 100);
 const dateOf = (value: string | null | undefined) => (value ? new Date(value) : null);
 
+// Ours is text, but the search reference's example shows a number.
+const externalReferenceSchema = z
+  .union([z.string(), z.number()])
+  .nullish()
+  .transform((value) => (value ? String(value) : null));
+
 const preapprovalSchema = z.object({
   id: z.string().min(1),
   status: z.string().min(1),
@@ -41,9 +47,18 @@ const preapprovalSchema = z.object({
     })
     .nullish(),
   last_modified: z.string().min(1),
+  date_created: z.string().nullish(),
   // The card's brand (`visa`, `master`, …). The preapproval reference
   // returns no last digits of the card.
   payment_method_id: z.string().nullish(),
+  external_reference: externalReferenceSchema,
+});
+
+const preapprovalSearchSchema = z.object({
+  paging: z.object({ total: z.number() }),
+  results: z.array(
+    z.object({ id: z.string().min(1), external_reference: externalReferenceSchema }),
+  ),
 });
 
 const paymentSchema = z.object({
@@ -89,15 +104,26 @@ const toSubscription = (body: unknown) => {
         ? { at: lastChargedAt, amountCents: centsOf(lastChargedAmount) }
         : null,
     modifiedAt: new Date(preapproval.last_modified),
+    createdAt: new Date(preapproval.date_created || preapproval.last_modified),
     cardBrand: preapproval.payment_method_id || null,
+    externalReference: preapproval.external_reference,
   };
 };
 
-// A 4xx is Mercado Pago refusing the card or the request.
+const httpStatusOf = (error: unknown) =>
+  error instanceof MercadoPagoRequestError ? error.httpStatus : undefined;
+
+// A timeout, a conflict (an idempotency key already used) and a rate limit
+// don't refuse the card, nor say that nothing was created.
+const unsettledStatuses = [408, 409, 429];
+
+// Any other 4xx is Mercado Pago refusing the card or the request.
 const isRefusal = (error: unknown) => {
-  const status = error instanceof MercadoPagoRequestError ? error.httpStatus : undefined;
-  return Boolean(status && status >= 400 && status < 500);
+  const status = httpStatusOf(error);
+  return Boolean(status && status >= 400 && status < 500 && !unsettledStatuses.includes(status));
 };
+
+const searchPageSize = 50;
 
 // Subscriptions (`preapproval`) and the payments that settle them, on Mercado
 // Pago's REST API. Implements `SubscriptionGateway` (`modules/billing`).
@@ -108,7 +134,12 @@ export const createMercadoPagoGateway = ({
   accessToken: string;
   fetch?: (url: string | URL, init?: RequestInit) => Promise<Response>;
 }) => {
-  const call = async (method: string, path: string, body?: object) => {
+  const call = async (
+    method: string,
+    path: string,
+    body?: object,
+    headers: Record<string, string> = {},
+  ) => {
     let response: Response;
     try {
       response = await fetch(`${apiUrl}${path}`, {
@@ -116,6 +147,7 @@ export const createMercadoPagoGateway = ({
         headers: {
           Authorization: `Bearer ${accessToken}`,
           ...(body ? { "Content-Type": "application/json" } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(10_000),
@@ -130,6 +162,28 @@ export const createMercadoPagoGateway = ({
     return response.json() as Promise<unknown>;
   };
 
+  // Every result of a search, page by page.
+  const everyPage = async <T>(
+    path: string,
+    filter: Record<string, string>,
+    schema: z.ZodType<{ paging: { total: number }; results: T[] }>,
+  ) => {
+    const results: T[] = [];
+    while (true) {
+      const query = new URLSearchParams({
+        ...filter,
+        offset: String(results.length),
+        limit: String(searchPageSize),
+      });
+      const page = schema.parse(await call("GET", `${path}?${query}`));
+      results.push(...page.results);
+      if (!page.results.length || results.length >= page.paging.total) return results;
+    }
+  };
+
+  const getPreapproval = async (id: string) =>
+    toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+
   return {
     async createSubscription(subscription: {
       cardToken: string;
@@ -138,10 +192,11 @@ export const createMercadoPagoGateway = ({
       startDate: Date | null;
       reason: string;
       externalReference: string;
+      idempotencyKey: string;
       backUrl: string;
     }) {
       try {
-        const created = await call("POST", "/preapproval", {
+        const body = {
           reason: subscription.reason,
           external_reference: subscription.externalReference,
           payer_email: subscription.payerEmail,
@@ -155,6 +210,10 @@ export const createMercadoPagoGateway = ({
           },
           back_url: subscription.backUrl,
           status: "authorized",
+        };
+        // The header isn't documented for preapprovals, so nothing relies on it.
+        const created = await call("POST", "/preapproval", body, {
+          "X-Idempotency-Key": subscription.idempotencyKey,
         });
         return { ok: true as const, subscription: toSubscription(created) };
       } catch (error) {
@@ -163,8 +222,28 @@ export const createMercadoPagoGateway = ({
       }
     },
 
-    async fetchSubscription(id: string) {
-      return toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
+    fetchSubscription: getPreapproval,
+
+    async findSubscription(id: string) {
+      try {
+        return await getPreapproval(id);
+      } catch (error) {
+        if ([400, 403, 404].includes(httpStatusOf(error) ?? 0)) return null;
+        throw error;
+      }
+    },
+
+    // `GET /preapproval/search` has no filter by external reference, so all of
+    // the payer's are read and matched here, and if none matches all of the
+    // account's, since Mercado Pago may hold another email for the payer.
+    async searchSubscriptions(by: { payerEmail: string; externalReference: string }) {
+      const matching = async (filter: { payer_email?: string }) => {
+        const found = await everyPage("/preapproval/search", filter, preapprovalSearchSchema);
+        const ours = found.filter((each) => each.external_reference === by.externalReference);
+        return ours.map(({ id }) => id);
+      };
+      const ids = by.payerEmail ? await matching({ payer_email: by.payerEmail }) : [];
+      return ids.length ? ids : matching({});
     },
 
     async updateSubscription(id: string, change: { status: "cancelled" }) {
@@ -239,6 +318,18 @@ export const createMercadoPagoGateway = ({
             paymentId: latest.payment ? String(latest.payment.id) : null,
           }
         : null;
+    },
+
+    // Every page, since the search documents no sort.
+    async fetchPaymentIds(subscriptionId: string) {
+      const charges = await everyPage(
+        "/authorized_payments/search",
+        { preapproval_id: resourceId(subscriptionId) },
+        authorizedPaymentSearchSchema,
+      );
+      return charges
+        .toSorted((a, b) => Date.parse(a.date_created) - Date.parse(b.date_created))
+        .flatMap(({ payment }) => (payment ? [String(payment.id)] : []));
     },
   };
 };
