@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lte, not, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, not, sql } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { billingSweep, organization } from "@/db/schema";
 import { isPlatformAdmin } from "@/modules/identity";
@@ -139,18 +139,29 @@ export const createBilling = ({
         (error: unknown) => ({ error }),
       );
       const now = clock.now();
-      const suspended = await db
-        .update(organization)
-        .set({ suspendedAt: now })
-        .where(
-          and(
-            isNull(organization.suspendedAt),
-            isNull(organization.canceledAt),
-            lte(organization.trialEndsAt, now),
-            not(paysForPlan(now)),
-          ),
-        )
-        .returning({ id: organization.id });
+      const due = and(
+        isNull(organization.suspendedAt),
+        isNull(organization.canceledAt),
+        lte(organization.trialEndsAt, now),
+        not(paysForPlan(now)),
+      );
+      // Locked, and only then decided by a statement of its own: one that
+      // waited for a charge being recorded would still read the Subscription
+      // as it was, and Suspend a Tenant that just paid (docs/locking.md).
+      const suspended = await db.transaction(async (tx) => {
+        const tenants = await tx
+          .select({ id: organization.id })
+          .from(organization)
+          .where(due)
+          .orderBy(asc(organization.id))
+          .for("update");
+        const ids = tenants.map(({ id }) => id);
+        return tx
+          .update(organization)
+          .set({ suspendedAt: now })
+          .where(and(inArray(organization.id, ids), due))
+          .returning({ id: organization.id });
+      });
       if (reconcileFailure) throw reconcileFailure.error;
       return suspended.length;
     },

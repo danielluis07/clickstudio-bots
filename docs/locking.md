@@ -172,14 +172,25 @@ attempt before its transaction opens, so it adds no rank.
 ### Billing's Tenant row and Subscription updates
 
 Billing (`modules/billing/billing.ts`; see [Billing](billing.md)) writes the
-Trial end and the Suspended state on Tenant rows with single `UPDATE`
-statements outside any transaction: the launch action and the sweep's
-`enforce-billing` task. Each may lock many Tenant rows (rank 2) in the order
-Postgres chooses, but holds no other lock and waits for nothing after it.
-Every other path holds at most one Tenant row at a time, so no path holds one
-Tenant row while waiting for another, and the order across rows can't
-deadlock. A statement that meets a Tenant row held `for update`
-(cancellation, an invitation) waits for that transaction and nothing else.
+Trial end and the Suspended state on many Tenant rows (rank 2) at once. The
+launch action, and the sweep's `enforce-billing` task with billing off, do it
+with one `UPDATE` outside any transaction, which locks them in the order
+Postgres chooses. With billing on, `enforce-billing` Suspends in one short
+transaction: it locks the Tenants to Suspend `for update`, in ascending id,
+then Suspends with one `UPDATE` those of them that still don't pay. The second
+statement is needed because a single `UPDATE` that waited for a Tenant row would
+still read the `subscription` row as it was before the wait, and Suspend a
+Tenant whose charge was being recorded. None of the three holds any other lock.
+Launch and Suspending never run over the same rows: launch takes only Tenants
+with no Trial end, and Suspending only those with one. Lifting every suspension
+runs only with billing off, and Suspending and launch only with it on. Every
+other path holds at most one Tenant row at a time, so the order across rows
+can't deadlock. A statement that meets a Tenant row held `for update` waits for
+that transaction, and, if Suspending holds it, for whichever transaction holds
+the next row Suspending waits for. That includes inserts that reference the
+Tenant (`for key share`), while it is being Suspended or its charge recorded.
+Both transactions are a few statements long, and no insert waiting for one
+holds a lock it needs.
 A new Tenant's Trial end is part of its own insert in `createTenant` and adds
 no lock. Extending a Trial (`extendTrial`) updates one Tenant row in a
 transaction, then inserts its activity entry, which waits for nothing
@@ -216,18 +227,23 @@ Mercado Pago. Settling an attempt (a notification, the sweep's
 may settle the same `preapproval` at once, `store` lets only one be the
 Tenant's, `renounce` keeps one that is by then, and a cancel that finds it cancelled counts as done. Between those,
 it re-reads Mercado Pago and writes as a notification does: the `subscription`
-row (its own, and the stored one it re-reads or cancels), the Charges, and the
-one Tenant row's `suspended_at` (rank 2), each a single statement outside any
-transaction. The attempt is closed last, so one interrupted halfway is settled
+row (its own, and the stored one it re-reads or cancels) and the Charges, each a
+single statement outside any transaction, and what an approved charge settles,
+in `recordCharge`'s transaction (below). The attempt is closed last, so one interrupted halfway is settled
 again.
 A Mercado Pago notification, and
-the sweep's reconciliation of each Subscription it re-reads, write with
-single `UPDATE`s outside any transaction, after the Mercado Pago call that
-fed them: the `subscription` row (rank 4: its state, its Grace period, its
-last charge, and for the sweep `reconciled_at` before the calls, put back if
-its time for Mercado Pago ends halfway), then, for
-an approved charge, the one Tenant row's
-`suspended_at` (rank 2), never both at once. Starting a Grace period reads
+the sweep's reconciliation of each Subscription it re-reads, write after the
+Mercado Pago call that fed them. The `subscription` row's state, the start of
+its Grace period, and for the sweep `reconciled_at` (before the calls, put back
+if its time for Mercado Pago ends halfway) are single `UPDATE`s outside any
+transaction (rank 4). A successful charge is recorded by `recordCharge` in one
+short transaction: it locks the Tenant row `for update` (rank 2), ends the Grace
+period and records the charge's time on the `subscription` row (rank 4), and
+lifts the suspension on the Tenant row it already holds. They commit together
+because whether the suspension ends depends on the Grace period still being
+there: ended alone, it would leave a Tenant that paid Suspended. It runs no
+Mercado Pago call, and holding the Tenant row it waits only for single
+statements on that `subscription` row, which hold nothing else. Starting a Grace period reads
 the Tenant row's `suspended_at` in a subquery, which takes no row lock.
 Changing the card (`changeCard`) also calls Mercado Pago first, then writes
 the `subscription` row's card with one `UPDATE` outside any transaction, then
@@ -297,6 +313,8 @@ Tenant deletion cascades into `subscription_attempt`, `subscription`,
 | `resume`, `modules/conversations/handoff.ts` | Conversation rows `for update`, ascending id | Returning one or many Conversations to the Bot. The order keeps bulk returns from deadlocking with each other. |
 | `reserve` (allowance), `modules/bot/allowance.ts` | Reply usage row `for update` | The monthly reply allowance: the counter and the pending reservations are read together, so concurrent turns cannot overshoot. |
 | `withTenant`, `modules/billing/attempts.ts` (from `store`, `renounce`, `disown` and `attemptOf`) | Tenant row `for update` | Which `preapproval` is the Tenant's Subscription and which are unwanted, against another decision about the same Tenant and against its deletion. |
+| `recordCharge`, `modules/billing/subscriptions.ts` | Tenant row `for update` | Ending the Grace period and the suspension together, against the sweep Suspending the Tenant in between. |
+| `sweep`, `modules/billing/billing.ts` | Tenant rows `for update`, ascending id | Whether each Tenant still doesn't pay when it is Suspended: a charge being recorded commits first and is seen. |
 
 ### Leases
 
@@ -369,6 +387,8 @@ Ranks are those of the [ordering rule](#the-ordering-rule).
 | Knowledge entry saved or imported from a file (`saveWithinCap`) | Tenant row `for update` (2) → Knowledge entry (4) |
 | Subscription stored (`store`: subscribing, or adopting from a notification, the sweep or a retry) | Tenant row `for update` (2) → Subscription row, upsert (4) → the replaced Subscription's attempt row (4) → that same Tenant row |
 | A `preapproval` given up (`renounce`), or one with no attempt recorded (`attemptOf`) | Tenant row `for update` (2) → its Subscription attempt row (4) |
+| Suspending (`sweep`, the `enforce-billing` task) | Tenant rows `for update`, ascending id (2) → those same Tenant rows |
+| A successful charge (`recordCharge`: a notification, reconciliation, settling an attempt, changing the card or cancelling) | Tenant row `for update` (2) → Subscription row (4) → that same Tenant row |
 | A Subscription being cancelled (`disown`) | Tenant row `for update` (2) → Subscription row (4) |
 
 ### Exceptions
@@ -408,6 +428,8 @@ added, it must lock the Tenant row `for share` first, as admission does.
 Adopting a `preapproval` is such a path: a notification or the sweep may store a
 Subscription for a canceled Tenant, and `withTenant` locks its row `for update`.
 Cancelling a canceled Tenant's Subscription calls `disown`, which locks it too.
+Recording a successful charge (`recordCharge`) does too, and changes nothing
+once the Tenant is gone.
 Billing's other writes for a canceled Tenant are single statements that each
 lock one row and hold nothing while they wait, so they need none. Deletion also
 leaves a Tenant with an open Subscription attempt or a Subscription that isn't

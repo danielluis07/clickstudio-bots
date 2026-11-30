@@ -6,7 +6,7 @@ import { createBilling, planAmountCents } from "@/modules/billing";
 import { createPlatformAdmin } from "@/modules/identity";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
-import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
+import { closeTestDatabase, createTestDatabase, queryTestDatabase } from "@/test/support/database";
 import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
@@ -523,6 +523,86 @@ test("a retry approved before the Grace period ends lifts the suspension even wh
 
   await billing().receiveNotification({ type: "payment", id: "retry" });
   expect(await suspended(owner)).toBe(false);
+});
+
+// Each makes the database fail right after one of a successful charge's writes:
+// as the next one starts, or at commit after the last.
+const interruptions = [
+  {
+    after: "the Grace period ended",
+    trigger: `create trigger interrupt before update on subscription for each row
+      when (old.last_charged_at is distinct from new.last_charged_at) execute function interrupt()`,
+    table: "subscription",
+  },
+  {
+    after: "the charge's time was recorded",
+    trigger: `create trigger interrupt before update on organization for each row
+      when (old.suspended_at is distinct from new.suspended_at) execute function interrupt()`,
+    table: "organization",
+  },
+  {
+    after: "the suspension was lifted",
+    trigger: `create constraint trigger interrupt after update on organization
+      deferrable initially deferred for each row
+      when (old.suspended_at is distinct from new.suspended_at) execute function interrupt()`,
+    table: "organization",
+  },
+];
+
+for (const { after, trigger, table } of interruptions)
+  test(`a late report of a charge interrupted after ${after} changes nothing, and its redelivery ends the Grace period and the suspension`, async () => {
+    const owner = await subscribedAtTrialEnd();
+    charge("refused", "rejected");
+    await billing().receiveNotification({ type: "payment", id: "refused" });
+    clock.advance(5 * day);
+    charge("retry", "approved");
+    clock.advance(3 * day);
+    await billing().sweep();
+    expect(await suspended(owner)).toBe(true);
+
+    await queryTestDatabase(
+      db,
+      `create function interrupt() returns trigger language plpgsql as
+        $$ begin raise exception 'interrupted'; end $$`,
+    );
+    await queryTestDatabase(db, trigger);
+    await expect(billing().receiveNotification({ type: "payment", id: "retry" })).rejects.toThrow();
+    expect(await suspended(owner)).toBe(true);
+    expect(await billing().checkout(owner)).toMatchObject({
+      subscription: { graceEndsAt: new Date("2027-01-07T12:00:00Z") },
+    });
+    expect(
+      await queryTestDatabase<{ last_charged_at: Date | null }>(
+        db,
+        "select last_charged_at from subscription",
+      ),
+    ).toEqual([{ last_charged_at: null }]);
+
+    await queryTestDatabase(db, `drop trigger interrupt on ${table}`);
+    await billing().receiveNotification({ type: "payment", id: "retry" });
+    expect(await suspended(owner)).toBe(false);
+    expect(await billing().checkout(owner)).toMatchObject({ subscription: { graceEndsAt: null } });
+    await billing().sweep();
+    expect(await suspended(owner)).toBe(false);
+  });
+
+test("a replayed charge from before the Grace period ends neither it nor the suspension it led to", async () => {
+  const owner = await subscribedAtTrialEnd();
+  charge("first", "approved");
+  await billing().receiveNotification({ type: "payment", id: "first" });
+  clock.advance(31 * day);
+  charge("refused", "rejected");
+  await billing().receiveNotification({ type: "payment", id: "refused" });
+  const overdue = { subscription: { graceEndsAt: new Date("2027-02-07T12:00:00Z") } };
+
+  await billing().receiveNotification({ type: "payment", id: "first" });
+  expect(await billing().checkout(owner)).toMatchObject(overdue);
+
+  clock.advance(8 * day);
+  await billing().sweep();
+  await billing().receiveNotification({ type: "payment", id: "first" });
+  expect(await billing().checkout(owner)).toMatchObject(overdue);
+  expect(await suspended(owner)).toBe(true);
 });
 
 test("with Mercado Pago failing, the sweep stops at the first failure and starts with another Subscription next run", async () => {

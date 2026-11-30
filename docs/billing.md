@@ -461,8 +461,9 @@ Mercado Pago retries the card. Its Bot keeps replying. The end is stored in
   not while the Tenant is already Suspended.
 - **It ends** with a successful charge made after it started: a retry, or a
   charge on a new card ("Alterar cartão", #259). The charge clears
-  `grace_ends_at` and lifts a suspension that began before it. Each of the
-  three charge signals counts.
+  `grace_ends_at` and lifts a suspension that began before it, together in one
+  transaction ([Locks and leases](locking.md)). Each of the three charge
+  signals counts.
 - **When it ends unpaid**, the next sweep run Suspends the Tenant (at most 30
   minutes later). A retry that succeeds after that still ends the suspension,
   and so does one that succeeded in time but was reported only after the
