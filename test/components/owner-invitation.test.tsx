@@ -1,8 +1,16 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OwnerInvitationMessage } from "@/components/admin/owner-invitation-message";
-import { ResendOwnerInvitationForm } from "@/components/admin/resend-owner-invitation-form";
 import type { OwnerlessTenant } from "@/modules/tenancy";
+
+// Base UI decides at import whether layout effects run. Imported without a
+// DOM, it would turn them off for every later test file in the process.
+GlobalRegistrator.register();
+afterAll(() => GlobalRegistrator.unregister());
+
+const { ResendOwnerInvitationForm } =
+  await import("@/components/admin/resend-owner-invitation-form");
 
 const invitationUrl = "https://bots.example.com/convite/01a229f2";
 
