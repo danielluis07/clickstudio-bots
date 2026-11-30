@@ -112,6 +112,7 @@ test("an owner on Trial subscribes: the Subscription is active and the first cha
     planAmountCents: 9990,
     trialEndsAt: new Date("2026-12-31T12:00:00Z"),
     suspended: false,
+    suspensionCause: null,
     available: true,
     canSubscribe: false,
     canChangeCard: true,

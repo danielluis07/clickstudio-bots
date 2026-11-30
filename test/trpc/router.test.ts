@@ -377,6 +377,7 @@ describe("tRPC router", () => {
     const attendant = { userId: "attendant", activeTenantId: "tenant-b" };
     expect(await callerFor(ownerB, clock).billing.status()).toEqual({
       suspended: false,
+      suspensionCause: null,
       trialDaysLeft: null,
       isOwner: true,
       billingPage: true,
@@ -387,18 +388,21 @@ describe("tRPC router", () => {
     try {
       expect(await callerFor(ownerB, clock).billing.status()).toEqual({
         suspended: true,
+        suspensionCause: "trial_ended",
         trialDaysLeft: null,
         isOwner: true,
         billingPage: true,
       });
       expect(await callerFor(attendant, clock).billing.status()).toEqual({
         suspended: true,
+        suspensionCause: "trial_ended",
         trialDaysLeft: null,
         isOwner: false,
         billingPage: false,
       });
       expect(await callerFor(ownerB, clock, () => signupConfig, false).billing.status()).toEqual({
         suspended: false,
+        suspensionCause: null,
         trialDaysLeft: null,
         isOwner: true,
         billingPage: false,
@@ -419,7 +423,13 @@ describe("tRPC router", () => {
           { userId: "attendant", activeTenantId: "tenant-b" },
           clock,
         ).billing.status(),
-      ).toEqual({ suspended: false, trialDaysLeft: 3, isOwner: false, billingPage: false });
+      ).toEqual({
+        suspended: false,
+        suspensionCause: null,
+        trialDaysLeft: 3,
+        isOwner: false,
+        billingPage: false,
+      });
     } finally {
       await db.update(organization).set({ trialEndsAt: null });
     }
