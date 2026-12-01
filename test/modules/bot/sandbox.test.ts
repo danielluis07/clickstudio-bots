@@ -17,6 +17,7 @@ import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestModel } from "@/test/support/model";
 import { createBotModel } from "@/platform/ai-sdk-model";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let owner: TenantScope;
@@ -365,15 +366,15 @@ test("a delayed prior-day reservation cannot roll back or reset the new day's al
 });
 
 test("sandbox Handoffs and refused capture/send calls make no network requests or changes to production Contacts, Conversations, messages or Channels", async () => {
-  await db.insert(channel).values({
-    id: "channel",
-    tenantId: "tenant",
-    wabaId: "201",
-    phoneNumberId: "301",
-    displayPhoneNumber: "+55 11 99999-0001",
-    subscriptionFields: [],
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel",
+      tenantId: "tenant",
+      wabaId: "201",
+      phoneNumberId: "301",
+      displayPhoneNumber: "+55 11 99999-0001",
+    }),
+  );
   await recordInboundTextMessage(db, (await resolveChannelPhoneNumber(db, "301"))!, {
     wamid: "wamid.production",
     from: "5511900000001",
@@ -431,15 +432,15 @@ test("sandbox Handoffs and refused capture/send calls make no network requests o
 });
 
 test("sandbox captures return to the browser and never reach production Contacts", async () => {
-  await db.insert(channel).values({
-    id: "channel",
-    tenantId: "tenant",
-    wabaId: "201",
-    phoneNumberId: "301",
-    displayPhoneNumber: "+55 11 99999-0001",
-    subscriptionFields: [],
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel",
+      tenantId: "tenant",
+      wabaId: "201",
+      phoneNumberId: "301",
+      displayPhoneNumber: "+55 11 99999-0001",
+    }),
+  );
   await recordInboundTextMessage(db, (await resolveChannelPhoneNumber(db, "301"))!, {
     wamid: "wamid.production",
     from: "5511900000001",

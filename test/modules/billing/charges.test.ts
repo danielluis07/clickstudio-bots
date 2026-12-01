@@ -1,36 +1,29 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Database } from "@/db/database";
-import { member, organization, user } from "@/db/schema";
-import { createBilling, planAmountCents } from "@/modules/billing";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import { organization } from "@/db/schema";
+import type { TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, recordTestCharge, testCard as card } from "@/test/support/billing";
+import { seedMember as seed } from "@/test/support/tenants";
 
 const day = 24 * 60 * 60 * 1000;
 let db: Database;
 let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 
-const billing = () =>
-  createBilling({
-    db,
-    clock,
-    enabled: true,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-  });
+const billing = () => createTestBilling({ db, clock, gateway });
 
 const seedMember = async (
   tenantId: string,
   role: "owner" | "admin" | "member",
   userId = `${tenantId}-${role}`,
 ): Promise<TenantScope> => {
-  await db.insert(user).values({ id: userId, name: role, email: `${userId}@example.com` });
-  await db.insert(member).values({ organizationId: tenantId, userId, role });
-  return (await resolveTenantScope(db, { userId }))!;
+  return seed(db, { tenantId, role, userId, name: role });
 };
 
 // An owner who subscribed during the Trial, now at the Trial end: the day of
@@ -38,10 +31,7 @@ const seedMember = async (
 const subscribedOwner = async () => {
   const owner = await seedMember("tenant", "owner");
   await billing().launch();
-  await billing().subscribe(owner, {
-    cardToken: "card-token",
-    payerEmail: "pagamentos@sorriso.example",
-  });
+  await billing().subscribe(owner, card);
   clock.advance(30 * day);
   return owner;
 };
@@ -50,18 +40,8 @@ const subscribedOwner = async () => {
 const charge = (
   id: string,
   status: string,
-  { amountCents = planAmountCents, subscriptionId = "preapproval-1" } = {},
-) =>
-  gateway.payments.set(id, {
-    id,
-    status,
-    amountCents,
-    createdAt: clock.now(),
-    approvedAt: status === "approved" ? clock.now() : null,
-    subscriptionId,
-    externalReference: null,
-    modifiedAt: clock.now(),
-  });
+  options?: { amountCents?: number; subscriptionId?: string },
+) => recordTestCharge({ gateway, clock }, id, status, options);
 
 const notifyPayment = (id: string) => billing().receiveNotification({ type: "payment", id });
 

@@ -43,6 +43,7 @@ import {
 } from "@/test/support/meta-webhook";
 import { createTestNotifier } from "@/test/support/notifier";
 import { createTestWhatsAppSender } from "@/test/support/whatsapp-sender";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let owner: TenantScope;
@@ -124,17 +125,17 @@ beforeAll(async () => {
   db = await createTestDatabase();
   await db.insert(user).values({ id: "owner", name: "Owner", email: "owner@example.com" });
   await db.insert(organization).values({ id: "tenant", name: "Tenant", slug: "tenant" });
-  await db.insert(channel).values({
-    id: "channel",
-    tenantId: "tenant",
-    wabaId: "200",
-    phoneNumberId,
-    displayPhoneNumber: "+5511999990000",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-    subscriptionStatus: "subscribed",
-    botEnabled: true,
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel",
+      tenantId: "tenant",
+      wabaId: "200",
+      phoneNumberId,
+      displayPhoneNumber: "+5511999990000",
+      subscriptionStatus: "subscribed",
+      botEnabled: true,
+    }),
+  );
   await db.insert(member).values({ organizationId: "tenant", userId: "owner", role: "owner" });
   owner = (await resolveTenantScope(db, { userId: "owner" }))!;
   route = (await resolveChannelPhoneNumber(db, phoneNumberId))!;

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Database } from "@/db/database";
 import { member, organization, subscription, user } from "@/db/schema";
-import { createBilling, planAmountCents } from "@/modules/billing";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
@@ -9,21 +8,15 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, recordTestCharge, testCard as card } from "@/test/support/billing";
 
 const day = 24 * 60 * 60 * 1000;
-const card = { cardToken: "card-token", payerEmail: "pagamentos@sorriso.example" };
 let db: Database;
 let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 let owner: TenantScope;
 
-const billing = (enabled = true) =>
-  createBilling({
-    db,
-    clock,
-    enabled,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-  });
+const billing = (enabled = true) => createTestBilling({ db, clock, gateway, enabled });
 
 // The cause the banner shows, checked to be the billing page's too.
 const cause = async () => {
@@ -35,18 +28,9 @@ const cause = async () => {
 const pay = async (
   id: string,
   status: string,
-  { amountCents = planAmountCents, subscriptionId = "preapproval-1", at = clock.now() } = {},
+  options?: { amountCents?: number; subscriptionId?: string; at?: Date },
 ) => {
-  gateway.payments.set(id, {
-    id,
-    status,
-    amountCents,
-    createdAt: at,
-    approvedAt: status === "approved" ? at : null,
-    subscriptionId,
-    externalReference: null,
-    modifiedAt: clock.now(),
-  });
+  recordTestCharge({ gateway, clock }, id, status, options);
   await billing().receiveNotification({ type: "payment", id });
 };
 

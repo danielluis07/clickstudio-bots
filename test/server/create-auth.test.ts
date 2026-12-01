@@ -4,7 +4,6 @@ import { createPlatformAdmin, createUserRepository } from "@/modules/identity";
 import {
   createMemberManagement,
   createTenantOnboarding,
-  resolveTenantScope,
   type TenantScope,
 } from "@/modules/tenancy";
 import { systemClock } from "@/platform/clock";
@@ -13,6 +12,7 @@ import { createAuth } from "@/server/auth/create-auth";
 import { signInAlreadyCounted } from "@/server/auth/sign-in-limit";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestMailer } from "@/test/support/mailer";
+import { scopeOf } from "@/test/support/tenants";
 
 const baseURL = "http://localhost:3000";
 
@@ -72,12 +72,6 @@ const sessionUser = async (cookie: string) => {
   return (await response.json())?.user ?? null;
 };
 
-const scopeOf = async (userId: string, activeTenantId?: string) => {
-  const scope = await resolveTenantScope(db, { userId, activeTenantId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
-};
-
 const joinAsMember = async (scope: TenantScope, email: string) => {
   const invited = await members.inviteMember(scope, { email });
   if (!invited.ok) throw new Error(`setup failed: ${invited.error}`);
@@ -88,7 +82,7 @@ const joinAsMember = async (scope: TenantScope, email: string) => {
     password: "senha-segura-123",
   });
   if (!accepted.ok) throw new Error(`setup failed: ${accepted.error}`);
-  return scopeOf(accepted.userId, scope.tenantId);
+  return scopeOf(db, accepted.userId, scope.tenantId);
 };
 
 afterAll(() => closeTestDatabase(db));
@@ -141,8 +135,8 @@ beforeAll(async () => {
     password: "senha-segura-123",
   });
   if (!otherOwner.ok) throw new Error("setup failed");
-  ownerScope = await scopeOf(owner.userId, owned.tenantId);
-  otherOwnerScope = await scopeOf(otherOwner.userId, other.tenantId);
+  ownerScope = await scopeOf(db, owner.userId, owned.tenantId);
+  otherOwnerScope = await scopeOf(db, otherOwner.userId, other.tenantId);
 });
 
 describe("auth routes", () => {

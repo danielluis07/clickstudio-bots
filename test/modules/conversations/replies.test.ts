@@ -28,6 +28,7 @@ import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestMailer } from "@/test/support/mailer";
 import { createTestWhatsAppSender, type TestWhatsAppSender } from "@/test/support/whatsapp-sender";
 import { createTestNotifier, type TestNotifier } from "@/test/support/notifier";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let owner: TenantScope;
@@ -80,24 +81,19 @@ beforeAll(async () => {
     { organizationId: "tenant-b", userId: "other", role: "owner" },
   ]);
   await db.insert(channel).values([
-    {
+    testChannel({
       id: "channel-a",
       tenantId: "tenant-a",
       wabaId: "200",
       phoneNumberId: "300",
-      displayPhoneNumber: "+55 11 99999-0000",
-      credential,
-      subscriptionFields: [],
-    },
-    {
+    }),
+    testChannel({
       id: "channel-b",
       tenantId: "tenant-b",
       wabaId: "201",
       phoneNumberId: "301",
       displayPhoneNumber: "+55 11 99999-0001",
-      credential,
-      subscriptionFields: [],
-    },
+    }),
   ]);
   owner = (await resolveTenantScope(db, { userId: "owner" }))!;
   attendant = (await resolveTenantScope(db, { userId: "attendant" }))!;

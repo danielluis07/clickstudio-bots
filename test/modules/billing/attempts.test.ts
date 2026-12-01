@@ -11,6 +11,7 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, testCard } from "@/test/support/billing";
 
 const minute = 60 * 1000;
 const day = 24 * 60 * minute;
@@ -20,20 +21,9 @@ let gateway: TestSubscriptionGateway;
 let diagnostics: ReturnType<typeof createTestDiagnostics>;
 let owner: TenantScope;
 
-const card = {
-  cardToken: "card-token",
-  payerEmail: "pagamentos@sorriso.example",
-  lastFourDigits: "3311",
-};
+const card = { ...testCard, lastFourDigits: "3311" };
 
-const billing = () =>
-  createBilling({
-    db,
-    clock,
-    enabled: true,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-    diagnostics,
-  });
+const billing = () => createTestBilling({ db, clock, gateway, diagnostics });
 
 // Mercado Pago's preapprovals that charge the card.
 const authorized = () =>

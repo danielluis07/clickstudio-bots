@@ -12,11 +12,12 @@ import {
 } from "@/modules/bot";
 import { resolveChannelPhoneNumber, type ChannelRoute } from "@/modules/channels";
 import { createConversationRepository, recordInboundTextMessage } from "@/modules/conversations";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import type { TenantScope } from "@/modules/tenancy";
 import { createTestBotRepository, saveTestSettings } from "@/test/support/bot";
 import { createTestClock, type TestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestModel } from "@/test/support/model";
+import { scopeOf, testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let clock: TestClock;
@@ -50,12 +51,6 @@ const settings: BotSettings = {
   refusedTopics: ["política"],
   handoffTopics: ["reclamações", "reembolsos"],
   schedule: "outside_business_hours",
-};
-
-const scopeOf = async (userId: string) => {
-  const scope = await resolveTenantScope(db, { userId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
 };
 
 const saved = async (input: BotSettings, scope = ownerA) => {
@@ -97,16 +92,16 @@ beforeEach(async () => {
     { organizationId: "tenant-a", userId: "attendant-a", role: "member" },
     { organizationId: "tenant-b", userId: "owner-b", role: "owner" },
   ]);
-  await db.insert(channel).values({
-    id: "channel-a",
-    tenantId: "tenant-a",
-    wabaId: "201",
-    phoneNumberId: "301",
-    displayPhoneNumber: "+55 11 99999-0001",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-  });
-  ownerA = await scopeOf("owner-a");
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel-a",
+      tenantId: "tenant-a",
+      wabaId: "201",
+      phoneNumberId: "301",
+      displayPhoneNumber: "+55 11 99999-0001",
+    }),
+  );
+  ownerA = await scopeOf(db, "owner-a");
   routeA = (await resolveChannelPhoneNumber(db, "301"))!;
 });
 
@@ -320,7 +315,7 @@ describe("what the Bot reads", () => {
   test("the next turn's instructions use the settings saved now, for the turn's Tenant only", async () => {
     await saved(
       { ...settings, businessName: "Padaria B", greeting: "Oi da padaria" },
-      await scopeOf("owner-b"),
+      await scopeOf(db, "owner-b"),
     );
     await saved(settings);
 
@@ -374,7 +369,7 @@ describe("what the Bot reads", () => {
 describe("who may edit", () => {
   test("other Members read the settings but cannot save them", async () => {
     await saved(settings);
-    const attendant = await scopeOf("attendant-a");
+    const attendant = await scopeOf(db, "attendant-a");
 
     expect(await saveTestSettings(editor, attendant, { ...settings, schedule: "always" })).toEqual({
       ok: false,
@@ -384,7 +379,7 @@ describe("who may edit", () => {
   });
 
   test("each Tenant reads and saves only its own settings", async () => {
-    const ownerB = await scopeOf("owner-b");
+    const ownerB = await scopeOf(db, "owner-b");
     await saved(settings);
 
     await saved({ ...settings, businessName: "Padaria B", tone: "casual" }, ownerB);

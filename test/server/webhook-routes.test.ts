@@ -21,6 +21,7 @@ import {
   textMessageChange,
 } from "@/test/support/meta-webhook";
 import { qstashSigningKeys, signQStashRequest } from "@/test/support/qstash";
+import { testChannel } from "@/test/support/tenants";
 
 const webhookUrl = "https://bots.example.com/api/webhooks/whatsapp";
 const jobUrl = "https://bots.example.com/api/jobs/process-inbox-event";
@@ -84,15 +85,14 @@ beforeAll(async () => {
   ]);
   await db.insert(organization).values({ id: "tenant-a", name: "Tenant A", slug: "a" });
   await db.insert(member).values({ organizationId: "tenant-a", userId: "owner-a", role: "owner" });
-  await db.insert(channel).values({
-    id: "channel-a",
-    tenantId: "tenant-a",
-    wabaId: "200",
-    phoneNumberId: "300",
-    displayPhoneNumber: "+55 11 99999-0000",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel-a",
+      tenantId: "tenant-a",
+      wabaId: "200",
+      phoneNumberId: "300",
+    }),
+  );
   queue = createTestJobQueue();
   inbox = createWebhookInbox({
     db,

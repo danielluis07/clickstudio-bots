@@ -3,6 +3,7 @@ import { channel, member, organization, user } from "@/db/schema";
 import { resolveTenantScope } from "@/modules/tenancy";
 import { resolveChannelPhoneNumber } from "@/modules/channels";
 import { createTestClock } from "@/test/support/clock";
+import { testChannel } from "@/test/support/tenants";
 
 export const seedLiveBot = async (db: Database) => {
   const suffix = crypto.randomUUID();
@@ -12,15 +13,14 @@ export const seedLiveBot = async (db: Database) => {
   await db.insert(user).values({ id: userId, name: "Owner", email: `${suffix}@example.com` });
   await db.insert(organization).values({ id: tenantId, name: "Barbearia", slug: suffix });
   await db.insert(member).values({ organizationId: tenantId, userId, role: "owner" });
-  await db.insert(channel).values({
-    tenantId,
-    wabaId: `waba-${suffix}`,
-    phoneNumberId: suffix,
-    displayPhoneNumber: "+55 11 99999-0000",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-    subscriptionStatus: "subscribed",
-  });
+  await db.insert(channel).values(
+    testChannel({
+      tenantId,
+      wabaId: `waba-${suffix}`,
+      phoneNumberId: suffix,
+      subscriptionStatus: "subscribed",
+    }),
+  );
   return {
     phoneNumberId: suffix,
     scope: (await resolveTenantScope(db, { userId }))!,

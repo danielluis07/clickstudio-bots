@@ -17,6 +17,7 @@ import { credentialCheckTimeoutMs, metaTimeoutMs } from "@/platform/whatsapp";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestNotifier, type TestNotifier } from "@/test/support/notifier";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let ana: TenantScope;
@@ -78,15 +79,14 @@ beforeAll(async () => {
     await db.insert(user).values({ id, name: id, email: `${id}@example.com` });
     await db.insert(organization).values({ id: `tenant-${id}`, name: id, slug: id });
     await db.insert(member).values({ organizationId: `tenant-${id}`, userId: id, role: "owner" });
-    await db.insert(channel).values({
-      id: `channel-${id}`,
-      tenantId: `tenant-${id}`,
-      wabaId: `waba-${id}`,
-      phoneNumberId,
-      displayPhoneNumber: "+55 11 99999-0000",
-      credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-      subscriptionFields: [],
-    });
+    await db.insert(channel).values(
+      testChannel({
+        id: `channel-${id}`,
+        tenantId: `tenant-${id}`,
+        wabaId: `waba-${id}`,
+        phoneNumberId,
+      }),
+    );
   }
   ana = (await resolveTenantScope(db, { userId: "a" }))!;
   otto = (await resolveTenantScope(db, { userId: "b" }))!;

@@ -11,19 +11,15 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, recordTestCharge, testCard as card } from "@/test/support/billing";
+import { seedMember as seed } from "@/test/support/tenants";
 
 const day = 24 * 60 * 60 * 1000;
 let db: Database;
 let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 
-const billing = (enabled = true) =>
-  createBilling({
-    db,
-    clock,
-    enabled,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-  });
+const billing = (enabled = true) => createTestBilling({ db, clock, gateway, enabled });
 
 const seedTenant = async () => {
   await db.insert(organization).values({ id: "tenant", name: "Clínica Sorriso", slug: "tenant" });
@@ -32,18 +28,15 @@ const seedTenant = async () => {
 const seedMember = async (
   role: "owner" | "admin" | "member",
   { platformAdmin = false, userId = `${role}-user` } = {},
-): Promise<TenantScope> => {
-  await db.insert(user).values({
-    id: userId,
+): Promise<TenantScope> =>
+  seed(db, {
+    tenantId: "tenant",
+    role,
+    userId,
     name: role,
     email: `${userId}@sorriso.example`,
-    role: platformAdmin ? "admin" : "user",
+    platformAdmin,
   });
-  await db.insert(member).values({ organizationId: "tenant", userId, role });
-  return (await resolveTenantScope(db, { userId }))!;
-};
-
-const card = { cardToken: "card-token", payerEmail: "pagamentos@sorriso.example" };
 
 // A second Tenant and its owner.
 const seedOtherTenant = async (values: { trialEndsAt?: Date } = {}) => {
@@ -65,16 +58,7 @@ const subscribedAtTrialEnd = async () => {
 
 // A charge of the Subscription, made now, in Mercado Pago's records.
 const charge = (id: string, status: "approved" | "rejected", amountCents = planAmountCents) =>
-  gateway.payments.set(id, {
-    id,
-    status,
-    amountCents,
-    createdAt: clock.now(),
-    approvedAt: status === "approved" ? clock.now() : null,
-    subscriptionId: "preapproval-1",
-    externalReference: null,
-    modifiedAt: clock.now(),
-  });
+  recordTestCharge({ gateway, clock }, id, status, { amountCents });
 
 const suspended = async (scope: TenantScope) => (await billing().status(scope)).suspended;
 

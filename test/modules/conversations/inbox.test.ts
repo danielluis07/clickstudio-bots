@@ -22,6 +22,7 @@ import {
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestNotifier } from "@/test/support/notifier";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let tenantA: TenantScope;
@@ -63,26 +64,20 @@ beforeAll(async () => {
     { organizationId: "tenant-a", userId: "owner-a", role: "owner" },
     { organizationId: "tenant-b", userId: "owner-b", role: "owner" },
   ]);
-  const credential = { keyVersion: "v1", iv: "", ciphertext: "", tag: "" };
   await db.insert(channel).values([
-    {
+    testChannel({
       id: "channel-a",
       tenantId: "tenant-a",
       wabaId: "200",
       phoneNumberId: "300",
-      displayPhoneNumber: "+55 11 99999-0000",
-      credential,
-      subscriptionFields: [],
-    },
-    {
+    }),
+    testChannel({
       id: "channel-b",
       tenantId: "tenant-b",
       wabaId: "201",
       phoneNumberId: "301",
       displayPhoneNumber: "+55 11 99999-0001",
-      credential,
-      subscriptionFields: [],
-    },
+    }),
   ]);
   tenantA = (await resolveTenantScope(db, { userId: "owner-a" }))!;
   tenantB = (await resolveTenantScope(db, { userId: "owner-b" }))!;

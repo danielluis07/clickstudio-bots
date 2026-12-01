@@ -36,6 +36,7 @@ import { seedLiveBot } from "@/test/support/live-bot";
 import { createMemberTour, createTenantRepository } from "@/modules/tenancy";
 import { saveTestSettings, testBotSettings } from "@/test/support/bot";
 import { createBilling } from "@/modules/billing";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let conversationOfB: string;
@@ -130,15 +131,15 @@ beforeAll(async () => {
     { organizationId: "tenant-b", userId: "owner-b", role: "owner" },
     { organizationId: "tenant-b", userId: "attendant", role: "member" },
   ]);
-  await db.insert(channel).values({
-    id: "channel-b",
-    tenantId: "tenant-b",
-    wabaId: "201",
-    phoneNumberId: "301",
-    displayPhoneNumber: "+55 11 99999-0001",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel-b",
+      tenantId: "tenant-b",
+      wabaId: "201",
+      phoneNumberId: "301",
+      displayPhoneNumber: "+55 11 99999-0001",
+    }),
+  );
   await recordInboundTextMessage(db, (await resolveChannelPhoneNumber(db, "301"))!, {
     wamid: "wamid.B1",
     from: "5511900000001",

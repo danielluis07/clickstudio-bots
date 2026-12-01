@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { channel, member, organization, user } from "@/db/schema";
+import { channel, member } from "@/db/schema";
 import {
   createBotSettingsEditor,
   createCaptureSettingsEditor,
@@ -13,10 +13,11 @@ import {
 } from "@/modules/bot";
 import { resolveChannelPhoneNumber, type ChannelRoute } from "@/modules/channels";
 import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import type { TenantScope } from "@/modules/tenancy";
 import { saveTestSettings, testBotSettings } from "@/test/support/bot";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
+import { seedTwoTenants, testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let ownerA: TenantScope;
@@ -49,34 +50,16 @@ const configuration: BotConfiguration = {
 beforeEach(async () => {
   db = await createTestDatabase();
   clock.set(new Date("2026-10-22T15:00:00Z"));
-  for (const [tenantId, members] of [
-    [
-      "tenant-a",
-      [
-        ["owner-a", "owner"],
-        ["attendant-a", "member"],
-      ],
-    ],
-    ["tenant-b", [["owner-b", "owner"]]],
-  ] as const) {
-    await db.insert(organization).values({ id: tenantId, name: tenantId, slug: tenantId });
-    for (const [id, role] of members) {
-      await db.insert(user).values({ id, name: id, email: `${id}@example.com` });
-      await db.insert(member).values({ organizationId: tenantId, userId: id, role });
-    }
-  }
-  ownerA = (await resolveTenantScope(db, { userId: "owner-a" }))!;
-  attendantA = (await resolveTenantScope(db, { userId: "attendant-a" }))!;
-  ownerB = (await resolveTenantScope(db, { userId: "owner-b" }))!;
-  await db.insert(channel).values({
-    id: "channel-a",
-    tenantId: ownerA.tenantId,
-    wabaId: "201",
-    phoneNumberId: "301",
-    displayPhoneNumber: "+55 11 99999-0001",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-  });
+  ({ ownerA, attendantA, ownerB } = await seedTwoTenants(db));
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel-a",
+      tenantId: ownerA.tenantId,
+      wabaId: "201",
+      phoneNumberId: "301",
+      displayPhoneNumber: "+55 11 99999-0001",
+    }),
+  );
   routeA = (await resolveChannelPhoneNumber(db, "301"))!;
 });
 

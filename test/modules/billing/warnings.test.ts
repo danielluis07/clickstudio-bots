@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Database } from "@/db/database";
-import { member, organization, subscription, user } from "@/db/schema";
-import { createBilling, planAmountCents } from "@/modules/billing";
+import { member, organization, subscription } from "@/db/schema";
 import { createPlatformAdmin } from "@/modules/identity";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
@@ -11,6 +10,13 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import {
+  createTestBilling,
+  recordTestCharge,
+  testAppUrl as appUrl,
+  testCard as card,
+} from "@/test/support/billing";
+import { seedMember as seed } from "@/test/support/tenants";
 
 const day = 24 * 60 * 60 * 1000;
 const halfHour = 30 * 60 * 1000;
@@ -19,39 +25,30 @@ let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 let mailer: TestMailer;
 
-const appUrl = "https://bots.example.com";
 const billing = (enabled = true) =>
-  createBilling({
+  createTestBilling({
     db,
     clock,
+    gateway,
     enabled,
-    subscriptions: { gateway, appUrl },
     warnings: { mailer, appUrl },
   });
 
 const seedMember = async (
   role: "owner" | "admin" | "member",
   userId = `${role}-user`,
-): Promise<TenantScope> => {
-  await db.insert(user).values({ id: userId, name: role, email: `${userId}@sorriso.example` });
-  await db.insert(member).values({ organizationId: "tenant", userId, role });
-  return (await resolveTenantScope(db, { userId }))!;
-};
-
-const card = { cardToken: "card-token", payerEmail: "pagamentos@sorriso.example" };
+): Promise<TenantScope> =>
+  seed(db, {
+    tenantId: "tenant",
+    role,
+    userId,
+    name: role,
+    email: `${userId}@sorriso.example`,
+  });
 
 // A charge of the Subscription, made now, in Mercado Pago's records.
 const charge = (id: string, status: "approved" | "rejected") =>
-  gateway.payments.set(id, {
-    id,
-    status,
-    amountCents: planAmountCents,
-    createdAt: clock.now(),
-    approvedAt: status === "approved" ? clock.now() : null,
-    subscriptionId: "preapproval-1",
-    externalReference: null,
-    modifiedAt: clock.now(),
-  });
+  recordTestCharge({ gateway, clock }, id, status);
 
 // An owner who subscribed during the Trial, now at the Trial end: the day of
 // the first monthly charge (2026-12-31T12:00Z).

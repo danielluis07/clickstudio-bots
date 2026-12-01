@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { member, organization, user } from "@/db/schema";
-import { createBilling, type SubscriptionGateway } from "@/modules/billing";
+import type { SubscriptionGateway } from "@/modules/billing";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createQStashJobVerifier } from "@/platform/qstash";
 import { alertStaleSweep, createSweepRoute, recordSweepRun } from "@/server/sweep";
@@ -14,6 +14,7 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling } from "@/test/support/billing";
 
 const second = 1000;
 const halfHour = 30 * 60 * second;
@@ -45,14 +46,7 @@ const slowGateway = () => {
   return Object.fromEntries(slow) as SubscriptionGateway;
 };
 
-const billing = () =>
-  createBilling({
-    db,
-    clock,
-    enabled: true,
-    subscriptions: { gateway: slowGateway(), appUrl: "https://bots.example.com" },
-    diagnostics,
-  });
+const billing = () => createTestBilling({ db, clock, gateway: slowGateway(), diagnostics });
 
 // One signed sweep, with billing's tasks in their order and the Bot's recovery
 // after them. Returns the failed tasks and how long it took.

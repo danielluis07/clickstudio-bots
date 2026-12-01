@@ -25,6 +25,7 @@ import {
   signMetaDelivery,
   textMessageChange,
 } from "@/test/support/meta-webhook";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 const clock = createTestClock(new Date("2026-10-21T12:00:00Z"));
@@ -58,15 +59,14 @@ beforeAll(async () => {
     { organizationId: "tenant-a", userId: "owner-a", role: "owner" },
     { organizationId: "tenant-b", userId: "owner-b", role: "owner" },
   ]);
-  await db.insert(channel).values({
-    id: "channel-a",
-    tenantId: "tenant-a",
-    wabaId: "200",
-    phoneNumberId: "300",
-    displayPhoneNumber: "+55 11 99999-0000",
-    subscriptionFields: [],
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel-a",
+      tenantId: "tenant-a",
+      wabaId: "200",
+      phoneNumberId: "300",
+    }),
+  );
 });
 
 beforeEach(async () => {

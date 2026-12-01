@@ -28,6 +28,7 @@ import {
   signMetaDelivery,
   textMessageChange,
 } from "@/test/support/meta-webhook";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let tenantA: TenantScope;
@@ -235,30 +236,24 @@ beforeEach(async () => {
   await db.delete(contact);
   await db.delete(inboxEvent);
   await db.delete(channel);
-  const credential = { keyVersion: "v1", iv: "", ciphertext: "", tag: "" };
   await db.insert(channel).values([
-    {
+    testChannel({
       id: "channel-a",
       tenantId: "tenant-a",
       wabaId: "200",
       phoneNumberId: "300",
-      displayPhoneNumber: "+55 11 99999-0000",
-      credential,
-      subscriptionFields: [],
       historySync: "requested",
       createdAt: clock.now(),
-    },
-    {
+    }),
+    testChannel({
       id: "channel-b",
       tenantId: "tenant-b",
       wabaId: "201",
       phoneNumberId: "301",
       displayPhoneNumber: "+55 11 99999-0001",
-      credential,
-      subscriptionFields: [],
       historySync: "requested",
       createdAt: clock.now(),
-    },
+    }),
   ]);
   queue = createTestJobQueue();
   notifier = createTestNotifier();
