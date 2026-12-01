@@ -2,7 +2,7 @@
 
 Next.js app (Bun runtime) with Better Auth and Drizzle on Postgres (Neon).
 
-Use Bun 1.4.4, matching `package.json`. CI reads that version from the manifest,
+Use Bun 1.4.5, matching `package.json`. CI reads that version from the manifest,
 restores Bun's dependency cache, and installs with the frozen lockfile.
 
 ## Setup
