@@ -92,6 +92,7 @@ export const memberActivityActions = [
   "capture_settings.saved",
   "link_settings.saved",
   "trial.extended",
+  "channel.restriction_lifted",
 ] as const;
 
 // Append-only: a trigger refuses every update, and every delete while the

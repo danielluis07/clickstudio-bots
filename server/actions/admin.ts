@@ -2,8 +2,10 @@
 
 import { refresh } from "next/cache";
 import type { OwnerInvitationState } from "@/modules/tenancy/hooks";
+import type { FormState } from "@/server/actions/form-state";
 import { requireAdmin } from "@/server/auth/guards";
-import { tenantOnboarding } from "@/server/services";
+import { createLiftRestrictionAction } from "@/server/channel-administration";
+import { channelRestrictions, tenantOnboarding } from "@/server/services";
 import {
   createCreateTenantAction,
   createResendOwnerInvitationAction,
@@ -31,5 +33,17 @@ export async function resendOwnerInvitationAction(
     requireAdmin,
   })(previous, formData);
   if (state.status !== "error") refresh();
+  return state;
+}
+
+export async function liftRestrictionAction(
+  previous: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const state = await createLiftRestrictionAction({
+    restrictions: channelRestrictions,
+    requireAdmin,
+  })(previous, formData);
+  if (state.status === "success") refresh();
   return state;
 }

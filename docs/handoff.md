@@ -141,7 +141,8 @@ reply failed (`handOffUndelivered`, `modules/conversations/undelivered.ts`).
   receive). The team can still use the app or another channel, and the thread
   shows Meta's code.
 - **The Channel's health does not change**, not even for 131031 or 131042. Meta
-  reports a ban or restriction as an `account_update`, and its end too. A
+  reports a ban or restriction as an `account_update`, with the ban's end and
+  usually the restriction's. A
   message's error code has no end, so it could leave the Channel unhealthy
   for good ([Channel health](whatsapp-setup.md#channel-health)).
 - **A dashboard reply** that Meta reports as failed changes only its own

@@ -14,15 +14,16 @@ export type AccountUpdate =
   | { kind: "reinstated" }
   | { kind: "restricted"; until: Date | null };
 
-// The states the owner clears by connecting the same number again. A ban or a
-// restriction is Meta's to lift.
+// The states the owner clears by connecting the same number again. A ban is
+// Meta's to lift, and so is a restriction, unless Meta gave it no end
+// (restrictions.ts).
 export const reconnectableHealth = [
   "credential_rejected",
   "removed",
 ] as const satisfies readonly ChannelHealth[];
 
 // Each new state alerts the platform administrator once.
-const becomes = (health: ChannelHealth, at: Date, restrictedUntil: Date | null = null) => ({
+export const becomes = (health: ChannelHealth, at: Date, restrictedUntil: Date | null = null) => ({
   health,
   healthChangedAt: at,
   healthAlertedAt: null,
@@ -31,11 +32,12 @@ const becomes = (health: ChannelHealth, at: Date, restrictedUntil: Date | null =
 });
 
 // A call Meta refused for the Channel's credential. A ban or removal Meta
-// reported keeps its own state: reconnecting would not lift it.
+// reported keeps its own state: reconnecting would not lift it. So does a Channel
+// reconnected meanwhile: what Meta refused is no longer its credential.
 export const recordCredentialRejected = async (
   db: Database,
   scope: TenantScope | ChannelRoute,
-  channelId: string,
+  { channelId, credential }: { channelId: string; credential: EncryptedWhatsAppToken },
   at: Date,
 ) => {
   await db
@@ -45,6 +47,7 @@ export const recordCredentialRejected = async (
       and(
         eq(channel.id, channelId),
         eq(channel.tenantId, scope.tenantId),
+        eq(channel.credential, credential),
         inArray(channel.health, ["healthy", "restricted"]),
       ),
     );

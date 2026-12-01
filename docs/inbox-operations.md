@@ -334,7 +334,9 @@ the alerts matter most then. Each run:
    alerts `channel_unhealthy` once for each Channel that reached a new
    [health](whatsapp-setup.md#channel-health), with the Tenant and the state
    as `operation`. For `credential_rejected` and `removed`, ask the owner to
-   reconnect; for `banned` and `restricted`, the owner appeals to Meta.
+   reconnect; for `banned` and `restricted`, the owner appeals to Meta. A
+   restriction without an end is
+   [lifted on `/admin`](whatsapp-setup.md#lifting-a-restriction-without-an-end).
 4. Looks at Mercado Pago (`settle-subscription-attempts`), with billing on or
    off, for what up to 20 Subscription attempts that never got an answer
    created, and adopts or cancels it. It stops at the first failed call. See

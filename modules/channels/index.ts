@@ -24,3 +24,8 @@ export {
   type AccountUpdate,
   type ChannelSignal,
 } from "@/modules/channels/health";
+export {
+  createChannelRestrictions,
+  type ChannelRestrictions,
+  type RestrictedChannel,
+} from "@/modules/channels/restrictions";

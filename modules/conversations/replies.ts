@@ -68,7 +68,7 @@ export const createReplyService = ({
       )
       .catch(async (error: unknown) => {
         if (error instanceof CredentialRejectedError)
-          await recordCredentialRejected(db, scope, channel.channelId, clock.now()).catch(
+          await recordCredentialRejected(db, scope, channel, clock.now()).catch(
             (recordError: unknown) =>
               logError("channel_health_record_failed", recordError, {
                 tenantId: scope.tenantId,

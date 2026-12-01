@@ -39,8 +39,10 @@ export const isGraphApiOrigin = (value: string) => {
 };
 
 // How long one Graph API call may take, its body included. A send makes one
-// call. Part of a Bot turn's worst case (#305).
+// call, and one refused for the credential a second, shorter one to confirm it.
+// Both are part of a Bot turn's worst case (#305).
 export const metaTimeoutMs = 15_000;
+export const credentialCheckTimeoutMs = 5_000;
 
 type Options = {
   appId: string;
@@ -106,13 +108,23 @@ const isRetryableSend = (error: unknown) =>
 // Meta's codes for a credential that no longer grants access: an
 // authentication failure (0), an invalid, expired or revoked token (190, and
 // 102 for a session), and a permission removed from the app (10, 200-299,
-// and WhatsApp's 131005). Retrying does not help; the owner must reconnect.
+// and WhatsApp's 131005). One such refusal of a send may have another cause,
+// so it is confirmed before the owner is asked to reconnect (#307).
 const credentialMetaCodes = new Set([0, 10, 102, 190, 131005]);
 
 export const isCredentialRejected = (error: unknown) =>
   error instanceof WhatsAppRequestError &&
   error.metaCode !== undefined &&
   (credentialMetaCodes.has(error.metaCode) || (error.metaCode >= 200 && error.metaCode <= 299));
+
+// The answer to reading the Channel's own number that confirms a rejected
+// credential: another refusal for the credential, or Meta no longer showing the
+// number to it (100 with subcode 33). A 429 or 5xx confirms nothing.
+const confirmsRejection = (error: unknown) =>
+  error instanceof WhatsAppRequestError &&
+  error.httpStatus !== 429 &&
+  (error.httpStatus ?? 0) < 500 &&
+  (isCredentialRejected(error) || (error.metaCode === 100 && error.metaSubcode === 33));
 
 // Every failed call is recorded here, as an expected failure that does not
 // alert, so callers may answer "unavailable" and discard the error.
@@ -128,14 +140,18 @@ export const createWhatsAppAdapter = (options: Options) => {
   const http = options.fetch ?? globalThis.fetch;
   const baseUrl = `${graphApiUrl.replace(/\/+$/, "")}/${options.graphVersion}`;
 
-  const request = async (path: string, init: RequestInit): Promise<unknown> => {
+  const request = async (
+    path: string,
+    init: RequestInit,
+    timeoutMs = metaTimeoutMs,
+  ): Promise<unknown> => {
     let response: Response;
     try {
       response = await http(`${baseUrl}/${path}`, {
         ...init,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(metaTimeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       // The cause's class (TimeoutError, TypeError) is recorded, not its message.
@@ -156,6 +172,25 @@ export const createWhatsAppAdapter = (options: Options) => {
       throw new WhatsAppRequestError(response.status, undefined, undefined, undefined, {
         cause: error,
       });
+    }
+  };
+
+  // Whether the token really lost access to the Channel's number. Only Meta
+  // saying so counts: a read that fails for another reason confirms nothing,
+  // and the next refused send asks again.
+  const confirmCredentialRejected = async (
+    input: WhatsAppCredentialContext & { credential: EncryptedWhatsAppToken },
+  ) => {
+    try {
+      await request(
+        `${input.phoneNumberId}?fields=id`,
+        { headers: { Authorization: `Bearer ${cipher.decrypt(input.credential, input)}` } },
+        credentialCheckTimeoutMs,
+      );
+      return false;
+    } catch (error) {
+      recordFailure("confirmCredential", error, input);
+      return confirmsRejection(error);
     }
   };
 
@@ -314,8 +349,12 @@ export const createWhatsAppAdapter = (options: Options) => {
         return { wamid: sent.id };
       } catch (error) {
         recordFailure("sendText", error, input);
-        if (isCredentialRejected(error))
-          throw new CredentialRejectedError("WhatsApp credential rejected", { cause: error });
+        if (isCredentialRejected(error)) {
+          if (await confirmCredentialRejected(input))
+            throw new CredentialRejectedError("WhatsApp credential rejected", { cause: error });
+          // Not retried, so a turn confirms at most once.
+          throw new Error("WhatsApp send failed", { cause: error });
+        }
         if (isRetryableSend(error))
           throw new RetryableError("WhatsApp send refused", { cause: error });
         throw new Error("WhatsApp send failed", { cause: error });

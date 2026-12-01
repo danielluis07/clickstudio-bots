@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { channel, member, organization, user } from "@/db/schema";
+import { channel, member, memberActivity, organization, user } from "@/db/schema";
 import {
   channelSignal,
+  createChannelRestrictions,
   createChannelService,
   recordAccountUpdate,
   recordCredentialRejected,
@@ -11,6 +13,7 @@ import {
 import { createTestDiagnostics } from "@/test/support/diagnostics";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createWhatsAppAdapter, whatsAppWebhookFields } from "@/platform/whatsapp";
+import type { EncryptedWhatsAppToken } from "@/platform/whatsapp-credentials";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 
@@ -90,6 +93,7 @@ beforeAll(async () => {
     { id: "owner", name: "Owner", email: "owner@example.com" },
     { id: "attendant", name: "Attendant", email: "attendant@example.com" },
     { id: "other", name: "Other owner", email: "other@example.com" },
+    { id: "admin", name: "Admin", email: "admin@example.com", role: "admin" },
   ]);
   await db.insert(organization).values([
     { id: "tenant-a", name: "Tenant A", slug: "a" },
@@ -306,6 +310,14 @@ describe("Channel signal", () => {
 });
 
 describe("Channel health", () => {
+  const storedCredential = async () => (await db.select().from(channel))[0].credential;
+  const rejectCredential = async (channelId: string, credential?: EncryptedWhatsAppToken) =>
+    recordCredentialRejected(
+      db,
+      owner,
+      { channelId, credential: credential ?? (await storedCredential()) },
+      clock.now(),
+    );
   const connect = async () => {
     const fixture = harness();
     await fixture.service.connect(owner, { code: "signup-code", wabaId: "200" });
@@ -324,7 +336,7 @@ describe("Channel health", () => {
 
   test("the owner reconnects the same number after Meta rejects its credential", async () => {
     const { service, connected, requests } = await connect();
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     expect(await service.getChannel(attendant)).toMatchObject({
       health: "credential_rejected",
       canReconnect: true,
@@ -353,9 +365,18 @@ describe("Channel health", () => {
     expect(requests.some((url) => url.endsWith("/200/subscribed_apps"))).toBe(true);
   });
 
+  test("a late rejection of the replaced credential leaves the reconnected Channel healthy", async () => {
+    const { service, connected } = await connect();
+    const replaced = await storedCredential();
+    await rejectCredential(connected.id);
+    await service.connect(owner, { code: "again", wabaId: "200" });
+    await rejectCredential(connected.id, replaced);
+    expect(await service.getChannel(owner)).toMatchObject({ health: "healthy" });
+  });
+
   test("reconnecting refuses another number and keeps the Channel waiting", async () => {
     const { connected } = await connect();
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     const other = harness("301").service;
     expect(await other.connect(owner, { code: "again", wabaId: "200" })).toEqual({
       ok: false,
@@ -376,7 +397,7 @@ describe("Channel health", () => {
     const route = (await service.resolvePhoneNumber("300"))!;
     await recordAccountUpdate(db, route, { kind: "banned" }, clock.now());
     // A rejected credential never hides the ban.
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     expect(await service.getChannel(owner)).toMatchObject({
       health: "banned",
       canReconnect: false,
@@ -425,5 +446,100 @@ describe("Channel health", () => {
       { kind: "channel_unhealthy", operation: "restricted" },
       { kind: "channel_unhealthy", operation: "removed" },
     ]);
+  });
+});
+
+describe("Restrictions without an end", () => {
+  const restrictions = () => createChannelRestrictions({ db, clock });
+  const activity = () =>
+    db.select().from(memberActivity).where(eq(memberActivity.action, "channel.restriction_lifted"));
+  const restrict = async (until: Date | null) => {
+    const { service } = harness();
+    await service.connect(owner, { code: "signup-code", wabaId: "200" });
+    const route = (await service.resolvePhoneNumber("300"))!;
+    await recordAccountUpdate(db, route, { kind: "restricted", until }, clock.now());
+    return { service, route };
+  };
+
+  test("only a platform administrator lists and lifts them", async () => {
+    const { service } = await restrict(null);
+    for (const actorId of ["owner", "missing"]) {
+      expect(await restrictions().list(actorId)).toEqual({ ok: false, error: "forbidden" });
+      expect(await restrictions().lift(actorId, "tenant-a")).toEqual({
+        ok: false,
+        error: "forbidden",
+      });
+    }
+    expect(await service.getChannel(owner)).toMatchObject({ health: "restricted" });
+    expect(await activity()).toEqual([]);
+  });
+
+  test("the sweep never lifts one; the administrator does, once, with an activity entry", async () => {
+    const { service } = await restrict(null);
+    const restrictedAt = clock.now();
+    clock.advance(365 * 24 * 60 * 60_000);
+    await sweepChannelHealth({ db, clock });
+    expect(await service.getChannel(owner)).toMatchObject({ health: "restricted" });
+
+    expect(await restrictions().list("admin")).toEqual({
+      ok: true,
+      channels: [
+        {
+          tenantId: "tenant-a",
+          tenantName: "Tenant A",
+          displayPhoneNumber: "+55 11 99999-0000",
+          restrictedAt,
+        },
+      ],
+    });
+    expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+      ok: true,
+      tenantName: "Tenant A",
+    });
+    expect(await service.getChannel(owner)).toMatchObject({ health: "healthy" });
+    expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+    expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+      ok: false,
+      error: "not_restricted",
+    });
+    expect(await activity()).toEqual([
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        actorUserId: "admin",
+        subjectId: null,
+        occurredAt: clock.now(),
+      }),
+    ]);
+  });
+
+  test("a restriction with an end, or another state, is neither listed nor lifted", async () => {
+    const { service, route } = await restrict(new Date(clock.now().getTime() + 60_000));
+    const refuses = async (health: "restricted" | "banned") => {
+      expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+      expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+        ok: false,
+        error: "not_restricted",
+      });
+      expect(await service.getChannel(owner)).toMatchObject({ health });
+    };
+    await refuses("restricted");
+    await recordAccountUpdate(db, route, { kind: "banned" }, clock.now());
+    await refuses("banned");
+  });
+
+  test("a Channel of a canceled Tenant is neither listed nor lifted", async () => {
+    await restrict(null);
+    const setCanceledAt = (canceledAt: Date | null) =>
+      db.update(organization).set({ canceledAt }).where(eq(organization.id, "tenant-a"));
+    await setCanceledAt(clock.now());
+    try {
+      expect(await restrictions().list("admin")).toEqual({ ok: true, channels: [] });
+      expect(await restrictions().lift("admin", "tenant-a")).toEqual({
+        ok: false,
+        error: "not_restricted",
+      });
+    } finally {
+      await setCanceledAt(null);
+    }
   });
 });

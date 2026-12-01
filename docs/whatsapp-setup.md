@@ -294,10 +294,10 @@ either, so a Handoff would not help.
 
 | Health | Set when | Cleared when |
 | --- | --- | --- |
-| `credential_rejected` | Meta refuses a Bot or Member send for the credential: codes 0, 10, 102, 190, 200–299 and 131005 | The owner reconnects |
+| `credential_rejected` | Meta refuses a Bot or Member send for the credential (codes 0, 10, 102, 190, 200–299 and 131005) and [confirms it](#confirming-a-rejected-credential) | The owner reconnects |
 | `removed` | `account_update`: `PARTNER_REMOVED`, `PARTNER_APP_UNINSTALLED`, `ACCOUNT_DELETED` or `ACCOUNT_OFFBOARDED` | The owner reconnects |
 | `banned` | `account_update`: `DISABLED_UPDATE` with `waba_ban_state` `DISABLE` | `DISABLED_UPDATE` with `REINSTATE` |
-| `restricted` | `account_update`: `ACCOUNT_RESTRICTION` with `RESTRICTED_CUSTOMER_INITIATED_MESSAGING` | Its `expiration` passes; never without one |
+| `restricted` | `account_update`: `ACCOUNT_RESTRICTION` with `RESTRICTED_CUSTOMER_INITIATED_MESSAGING` | Its `expiration` passes; without one, the platform administrator [lifts it](#lifting-a-restriction-without-an-end) |
 
 A transient refusal (429, Meta's throttling codes, a 5xx) or a send that may
 have reached Meta never changes the health, nor does a `failed` delivery status,
@@ -323,6 +323,46 @@ Another number is refused: changing numbers goes through support.
 
 The [sweep](inbox-operations.md#the-sweep) lifts restrictions that have ended
 and alerts the platform administrator once per new state.
+
+#### Confirming a rejected credential
+
+Issue: [#307](https://github.com/danielluis07/clickstudio-bots/issues/307).
+
+One refusal may have another cause, and marking the Channel stops the Bot for
+every Contact. So the adapter (`platform/whatsapp.ts`) answers a refusal with
+one of those codes by reading the Channel's own phone number (`GET
+/<phone-number-id>?fields=id`) with the same token, before `sendText` rejects:
+
+| The read | Result |
+| --- | --- |
+| Refused with one of those codes, or with 100 and subcode 33 (the number is no longer visible to the token) | Confirmed: the Channel becomes `credential_rejected` |
+| Succeeds | Not confirmed |
+| Anything else: a timeout (5 s), a 429, a 5xx, another code | Not confirmed |
+
+Not confirmed leaves the Channel healthy. The send is not retried, so its turn
+hands off as **Bot indisponível**, and a Member's reply shows **Não enviada**.
+Nothing is remembered: the next refused send asks again, so a revoked token
+marks the Channel on the first turn whose read Meta answers.
+
+A read that succeeds proves access to the number, not permission to message. If
+only that permission was removed, sends keep being refused, each turn hands
+off, and the Channel stays healthy. The
+[`bot_handoff_spike` alert](inbox-operations.md#the-sweep) and the
+`meta_request_failed` logs (`sendText`) show it; ask the owner to restore the
+permission in Meta.
+
+#### Lifting a restriction without an end
+
+When Meta gives no `expiration`, nothing here ends the restriction: no known
+`account_update` event reports its end. `/admin` lists those Channels under
+**Canais restringidos sem data de término**. Confirm in WhatsApp Manager that
+the restriction is over, then click **Encerrar restrição**: the Channel becomes
+healthy and the Bot replies again. It is recorded as
+`channel.restriction_lifted` in [Member activity](member-activity.md).
+
+A restriction with an `expiration`, a ban, a removal or a rejected credential
+cannot be lifted there, nor can one of a canceled Tenant. If Meta restricts the
+number again, the Channel becomes `restricted` again and alerts again.
 
 ## Live validation
 
