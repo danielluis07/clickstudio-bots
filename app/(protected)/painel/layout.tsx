@@ -1,12 +1,12 @@
 import { Suspense } from "react";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
-import { DashboardShellSkeleton } from "@/components/dashboard/dashboard-shell-skeleton";
+import { ShellSkeleton } from "@/components/app-shell/shell-skeleton";
 import { TRPCReactProvider } from "@/trpc/client";
 
 export default function DashboardLayout({ children }: LayoutProps<"/painel">) {
   return (
     <TRPCReactProvider>
-      <Suspense fallback={<DashboardShellSkeleton />}>
+      <Suspense fallback={<ShellSkeleton label="Carregando painel" />}>
         <DashboardShell>{children}</DashboardShell>
       </Suspense>
     </TRPCReactProvider>

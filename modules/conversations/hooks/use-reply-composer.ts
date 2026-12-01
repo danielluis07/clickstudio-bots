@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { submitOnEnter } from "@/hooks/submit-on-enter";
 import { useBefore } from "@/hooks/use-before";
 import { useTRPC } from "@/trpc/client";
 
@@ -54,12 +55,7 @@ export const useReplyComposer = ({
     if (canSend) send.mutate({ conversationId, text });
   };
 
-  // Enter sends and Shift+Enter starts a new line, as in WhatsApp Web.
-  const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    submit();
-  };
+  const keyDown = submitOnEnter(() => submit());
 
   return {
     text,
