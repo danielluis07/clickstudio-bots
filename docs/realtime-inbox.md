@@ -32,9 +32,9 @@ The TTL is 60 minutes because each renewal reads Postgres: an idle tab makes abo
 
 ## Delivery and refetch
 
-Inbound messages, app replies, delivery statuses, edits and revocations notify after their database writes commit. A failed publish leaves the webhook inbox job pending; QStash retries the idempotent write and notification before settling the job. Duplicate pings are safe.
+Inbound messages, app replies, delivery statuses, edits and revocations notify after their database writes commit. Pings are best effort (`notifyInbox`, `platform/notifier.ts`): a failed publish is logged as `notification_failed` and the webhook inbox job still settles, because a retry would enqueue another Bot job (#142). Browsers catch up when they refetch on focus and reconnect. A job that fails for another reason is retried and pings again; duplicate pings are safe.
 
-Dashboard replies notify after the pending reply commits and again after the send outcome is stored, or after the [sweep](inbox-operations.md#the-sweep) fails one whose outcome never was. Contact renames notify after the authorized update. These interactive operations keep their successful write/send result if notification delivery fails and log only `Inbox notification failed`.
+Dashboard replies notify after the pending reply commits and again after the send outcome is stored, or after the [sweep](inbox-operations.md#the-sweep) fails one whose outcome never was. Contact renames notify after the authorized update. These interactive operations keep their successful write/send result if notification delivery fails, and log only `notification_failed`.
 
 Each dashboard tab has one Ably connection (`createRealtimeConnection`, `modules/conversations/hooks/realtime-connection.ts`), shared by the inbox and the Alerts. The first of them to mount loads the browser SDK and opens it, retrying transient startup failures every five seconds. Disabled realtime and authorization refusals stop startup retries until a screen joins again. The last to unmount cancels retries, removes listeners and closes it: leaving Conversas keeps Alerts live, and leaving the dashboard closes the connection. Both channels stay attached while it is open, so a tab outside Conversas still receives inbox pings, which it ignores without any query. Returning to Conversas invalidates all inbox queries to catch up.
 

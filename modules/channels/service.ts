@@ -19,7 +19,6 @@ const signupSchema = z.object({
 });
 
 export type ChannelSignup = z.input<typeof signupSchema>;
-// Meta accepts the contacts and history requests within 24 hours of onboarding.
 
 const isReconnectable = (health: ChannelHealth) =>
   (reconnectableHealth as readonly ChannelHealth[]).includes(health);
@@ -39,7 +38,8 @@ export const createChannelService = ({
   clock: Clock;
   getWhatsApp: () => WhatsAppGateway;
 }) => {
-  // Channels onboarded before this can no longer ask Meta for a sync.
+  // Meta accepts the contacts and history requests within 24 hours of
+  // onboarding: Channels onboarded before this can no longer ask for a sync.
   const syncWindowOpenedAfter = () => new Date(clock.now().getTime() - dayMs);
 
   // Asks once for the app's contacts and history. A refused request is final:

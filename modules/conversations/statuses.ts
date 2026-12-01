@@ -17,9 +17,6 @@ export type MessageStatusUpdate = {
   failureCode?: number | null;
 };
 
-// Meta answers a send within seconds, so an early status still unmatched after
-// this long is for a message the platform never stores.
-
 // Meta may deliver statuses out of order, so a message's status only moves
 // forward along this progression.
 const progression = message.status.enumValues;
@@ -107,15 +104,17 @@ export const recordMessageStatus = async (
     if (botReplyFailed) await lockConversation(tx, route.tenantId, stored.conversationId);
     const advanced = await advanceStatus(tx, route.tenantId, update.wamid, update);
     if (botReplyFailed && advanced) await handOffUndelivered(tx, route, stored, raised);
-    // Look up even on a retry that already applied the status: a failed ping
-    // must still be deliverable after the database write committed.
+    // Look up even on a retry that already applied the status: the attempt
+    // that committed it may have failed before its ping.
     return findMessageConversation(tx, route, update.wamid, "outbound");
   });
   alerts?.push(...raised);
   return conversationId;
 };
 
-// Drops early statuses whose message never got its wamid stored.
+// Drops early statuses whose message never got its wamid stored. Meta answers a
+// send within seconds, so one still unmatched after a day is for a message the
+// platform never stores.
 export const pruneEarlyMessageStatuses = async (db: Database, clock: Clock) => {
   const pruned = await db
     .delete(earlyMessageStatus)
