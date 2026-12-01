@@ -1,8 +1,7 @@
 import type { TenantOnboarding } from "@/modules/tenancy";
 import type { OwnerInvitationState } from "@/modules/tenancy/hooks";
 import { formText } from "@/server/actions/form-state";
-
-type AdminGuard = () => Promise<{ user: { id: string } }>;
+import type { AdminGuard } from "@/server/auth/admin-guard";
 
 type Dependencies = { onboarding: TenantOnboarding; requireAdmin: AdminGuard };
 

@@ -3,6 +3,7 @@ import { sweepRun } from "@/db/schema";
 import type { Clock } from "@/platform/clock";
 import { sweepIntervalMs } from "@/platform/qstash";
 import { reportError, type Diagnostics } from "@/platform/diagnostics";
+import { emptyResponse } from "@/server/http";
 import { runMaintenanceTasks, type MaintenanceTask } from "@/server/maintenance-tasks";
 import { readVerifiedBody, type QStashVerifier } from "@/server/qstash-verification";
 
@@ -58,9 +59,8 @@ export const createSweepRoute = ({
 }) => ({
   async POST(request: Request) {
     const headers = { "cache-control": "no-store" };
-    if (!config) return new Response(null, { status: 503, headers });
-    if ((await readVerifiedBody(request, config)) === null)
-      return new Response(null, { status: 401, headers });
+    if (!config) return emptyResponse(503, headers);
+    if ((await readVerifiedBody(request, config)) === null) return emptyResponse(401, headers);
     // A sweep task only fails unexpectedly (its database or queue is down).
     return runMaintenanceTasks(tasks(), (error, operation) =>
       reportError(diagnostics, "sweep_task_failed", error, { operation }),

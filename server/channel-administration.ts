@@ -1,7 +1,6 @@
 import type { ChannelRestrictions } from "@/modules/channels";
 import { formText, type FormState } from "@/server/actions/form-state";
-
-type AdminGuard = () => Promise<{ user: { id: string } }>;
+import type { AdminGuard } from "@/server/auth/admin-guard";
 
 const errorMessages = {
   forbidden: "Você não tem permissão para encerrar restrições.",

@@ -6,6 +6,7 @@ export {
   type ChannelRoute,
 } from "@/modules/channels/repository";
 export {
+  canConnectChannel,
   createChannelService,
   type ChannelSignup,
   type ChannelSummary,

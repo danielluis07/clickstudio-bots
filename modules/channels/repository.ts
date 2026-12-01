@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { channel, organization } from "@/db/schema";
 import { tenantOperationLeaseMs, type TenantScope } from "@/modules/tenancy";
@@ -193,34 +193,26 @@ export type ChannelRoute = {
 
 // Trusted webhook routing is intentionally separate from Member-scoped reads.
 // It exposes only routing ids, never credentials or a browser-selectable scope.
-export const resolveChannelPhoneNumber = async (
-  db: Database,
-  phoneNumberId: string,
-): Promise<ChannelRoute | null> => {
+// Private: a ChannelRoute comes only from the two functions below.
+const resolveChannelRoute = async (db: Database, channelIs: SQL): Promise<ChannelRoute | null> => {
   const [found] = await db
     .select({ channelId: channel.id, tenantId: channel.tenantId })
     .from(channel)
     .innerJoin(organization, eq(organization.id, channel.tenantId))
-    .where(and(eq(channel.phoneNumberId, phoneNumberId), isNull(organization.canceledAt)))
+    .where(and(channelIs, isNull(organization.canceledAt)))
     .limit(1);
   return found ? (found as ChannelRoute) : null;
 };
 
+// The proof for an event about one phone number.
+export const resolveChannelPhoneNumber = (db: Database, phoneNumberId: string) =>
+  resolveChannelRoute(db, eq(channel.phoneNumberId, phoneNumberId));
+
 // The same proof for an event about the whole WhatsApp Business Account, such
 // as `account_update`, which names the WABA (the entry id) and no phone
 // number id. Each WABA belongs to at most one Channel.
-export const resolveChannelWaba = async (
-  db: Database,
-  wabaId: string,
-): Promise<ChannelRoute | null> => {
-  const [found] = await db
-    .select({ channelId: channel.id, tenantId: channel.tenantId })
-    .from(channel)
-    .innerJoin(organization, eq(organization.id, channel.tenantId))
-    .where(and(eq(channel.wabaId, wabaId), isNull(organization.canceledAt)))
-    .limit(1);
-  return found ? (found as ChannelRoute) : null;
-};
+export const resolveChannelWaba = (db: Database, wabaId: string) =>
+  resolveChannelRoute(db, eq(channel.wabaId, wabaId));
 
 // The business did not share its WhatsApp Business app history, so the
 // dashboard says it was not imported.

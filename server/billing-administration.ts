@@ -3,8 +3,7 @@ import type { Billing } from "@/modules/billing";
 import { formatLastDay } from "@/platform/format";
 import { endOfLocalDate } from "@/platform/time";
 import { formText, type FormState } from "@/server/actions/form-state";
-
-type AdminGuard = () => Promise<{ user: { id: string } }>;
+import type { AdminGuard } from "@/server/auth/admin-guard";
 
 const extension = z.object({ tenantId: z.string().min(1), trialEndsOn: z.iso.date() });
 

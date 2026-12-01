@@ -2,8 +2,7 @@ import { z } from "zod";
 import type { WebhookInbox } from "@/modules/webhook-inbox";
 import { logError } from "@/platform/diagnostics";
 import { formText, type FormState } from "@/server/actions/form-state";
-
-type AdminGuard = () => Promise<{ user: { id: string } }>;
+import type { AdminGuard } from "@/server/auth/admin-guard";
 
 export const inboxFailurePage = (page: unknown) => {
   const parsed = z.coerce.number().int().min(1).max(20_000).safeParse(page);

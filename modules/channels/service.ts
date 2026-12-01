@@ -23,6 +23,13 @@ export type ChannelSignup = z.input<typeof signupSchema>;
 const isReconnectable = (health: ChannelHealth) =>
   (reconnectableHealth as readonly ChannelHealth[]).includes(health);
 
+// Whether this Member may run the signup: the owner, to connect a first Channel
+// or to reconnect one Meta stopped serving.
+export const canConnectChannel = (
+  scope: Pick<TenantScope, "role">,
+  channel: { canReconnect: boolean } | null,
+) => isOwner(scope) && (!channel || channel.canReconnect);
+
 const appSyncs = [
   // Meta's order: contacts first, then history.
   { sync: "contactsSync", syncType: "smb_app_state_sync" },
