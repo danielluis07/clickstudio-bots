@@ -4,8 +4,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Dev only: lets the ngrok tunnel load dev assets, HMR and Server Actions.
   allowedDevOrigins: ["measured-blowfish-radically.ngrok-free.app"],
-  // Bundle pg: under `bun --bun next dev`, Bun cannot resolve the hashed alias Turbopack creates for externals.
-  transpilePackages: ["pg"],
+  // Bundle pg, and keyv (used by ably): under `bun --bun next dev`, Bun cannot resolve the hashed alias Turbopack creates for externals.
+  transpilePackages: ["pg", "keyv"],
   partialPrefetching: true,
   experimental: {
     serverActions: {
@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
     },
   },
   turbopack: {
+    // Bundling keyv needs one of its optional adapters to resolve; none is installed or used.
+    resolveAlias: { "@keyv/redis": "./platform/unused-keyv-adapter.ts" },
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
