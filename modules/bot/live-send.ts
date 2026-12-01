@@ -28,11 +28,15 @@ export const createSendWithRetry =
       } catch (error) {
         if (error instanceof CredentialRejectedError) {
           // Best effort: the turn still fails its reply and hands off.
-          await recordCredentialRejected(db, scope, scope.channelId, clock.now()).catch(
-            (recordError: unknown) =>
-              logError("channel_health_record_failed", recordError, {
-                tenantId: scope.tenantId,
-              }),
+          await recordCredentialRejected(
+            db,
+            scope,
+            { channelId: scope.channelId, credential: input.credential },
+            clock.now(),
+          ).catch((recordError: unknown) =>
+            logError("channel_health_record_failed", recordError, {
+              tenantId: scope.tenantId,
+            }),
           );
           return null;
         }

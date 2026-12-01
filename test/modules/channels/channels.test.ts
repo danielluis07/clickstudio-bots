@@ -13,6 +13,7 @@ import {
 import { createTestDiagnostics } from "@/test/support/diagnostics";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createWhatsAppAdapter, whatsAppWebhookFields } from "@/platform/whatsapp";
+import type { EncryptedWhatsAppToken } from "@/platform/whatsapp-credentials";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 
@@ -309,6 +310,14 @@ describe("Channel signal", () => {
 });
 
 describe("Channel health", () => {
+  const storedCredential = async () => (await db.select().from(channel))[0].credential;
+  const rejectCredential = async (channelId: string, credential?: EncryptedWhatsAppToken) =>
+    recordCredentialRejected(
+      db,
+      owner,
+      { channelId, credential: credential ?? (await storedCredential()) },
+      clock.now(),
+    );
   const connect = async () => {
     const fixture = harness();
     await fixture.service.connect(owner, { code: "signup-code", wabaId: "200" });
@@ -327,7 +336,7 @@ describe("Channel health", () => {
 
   test("the owner reconnects the same number after Meta rejects its credential", async () => {
     const { service, connected, requests } = await connect();
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     expect(await service.getChannel(attendant)).toMatchObject({
       health: "credential_rejected",
       canReconnect: true,
@@ -356,9 +365,18 @@ describe("Channel health", () => {
     expect(requests.some((url) => url.endsWith("/200/subscribed_apps"))).toBe(true);
   });
 
+  test("a late rejection of the replaced credential leaves the reconnected Channel healthy", async () => {
+    const { service, connected } = await connect();
+    const replaced = await storedCredential();
+    await rejectCredential(connected.id);
+    await service.connect(owner, { code: "again", wabaId: "200" });
+    await rejectCredential(connected.id, replaced);
+    expect(await service.getChannel(owner)).toMatchObject({ health: "healthy" });
+  });
+
   test("reconnecting refuses another number and keeps the Channel waiting", async () => {
     const { connected } = await connect();
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     const other = harness("301").service;
     expect(await other.connect(owner, { code: "again", wabaId: "200" })).toEqual({
       ok: false,
@@ -379,7 +397,7 @@ describe("Channel health", () => {
     const route = (await service.resolvePhoneNumber("300"))!;
     await recordAccountUpdate(db, route, { kind: "banned" }, clock.now());
     // A rejected credential never hides the ban.
-    await recordCredentialRejected(db, owner, connected.id, clock.now());
+    await rejectCredential(connected.id);
     expect(await service.getChannel(owner)).toMatchObject({
       health: "banned",
       canReconnect: false,
