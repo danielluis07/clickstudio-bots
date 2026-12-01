@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { member, organization, subscription, user } from "@/db/schema";
-import { createBilling, planAmountCents } from "@/modules/billing";
+import { planAmountCents } from "@/modules/billing";
 import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
@@ -11,24 +11,17 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, recordTestCharge, testCard as card } from "@/test/support/billing";
 
 const day = 24 * 60 * 60 * 1000;
 const tenantId = "11111111-1111-4111-8111-111111111111";
-const card = { cardToken: "card-token", payerEmail: "pagamentos@sorriso.example" };
 let db: Database;
 let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 let diagnostics: ReturnType<typeof createTestDiagnostics>;
 let owner: TenantScope;
 
-const billing = (enabled = true) =>
-  createBilling({
-    db,
-    clock,
-    enabled,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-    diagnostics,
-  });
+const billing = (enabled = true) => createTestBilling({ db, clock, gateway, enabled, diagnostics });
 
 const alerts = () => diagnostics.alerts.map(({ kind }) => kind);
 const suspended = async () => (await billing().status(owner)).suspended;
@@ -37,16 +30,7 @@ const notify = (id: string, type = "payment") => billing().receiveNotification({
 
 // A charge Mercado Pago makes now, and its notification.
 const pay = async (id: string, { status = "approved", subscriptionId = "preapproval-1" } = {}) => {
-  gateway.payments.set(id, {
-    id,
-    status,
-    amountCents: planAmountCents,
-    createdAt: clock.now(),
-    approvedAt: status === "approved" ? clock.now() : null,
-    subscriptionId,
-    externalReference: null,
-    modifiedAt: clock.now(),
-  });
+  recordTestCharge({ gateway, clock }, id, status, { subscriptionId });
   await notify(id);
 };
 

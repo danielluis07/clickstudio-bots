@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Database } from "@/db/database";
-import { member, organization, user } from "@/db/schema";
 import {
   createCaptureSettingsEditor,
   readBotConfiguration,
   type CaptureSettings,
 } from "@/modules/bot";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import type { TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
+import { seedTwoTenants } from "@/test/support/tenants";
 
 let db: Database;
 let ownerA: TenantScope;
@@ -25,25 +25,7 @@ const nameAndEmail: CaptureSettings = {
 beforeEach(async () => {
   db = await createTestDatabase();
   editor = createCaptureSettingsEditor({ db, clock });
-  for (const [tenant, users] of [
-    [
-      "tenant-a",
-      [
-        ["owner-a", "owner"],
-        ["attendant-a", "member"],
-      ],
-    ],
-    ["tenant-b", [["owner-b", "owner"]]],
-  ] as const) {
-    await db.insert(organization).values({ id: tenant, name: tenant, slug: tenant });
-    for (const [userId, role] of users) {
-      await db.insert(user).values({ id: userId, name: userId, email: `${userId}@example.com` });
-      await db.insert(member).values({ organizationId: tenant, userId, role });
-    }
-  }
-  ownerA = (await resolveTenantScope(db, { userId: "owner-a" }))!;
-  attendantA = (await resolveTenantScope(db, { userId: "attendant-a" }))!;
-  ownerB = (await resolveTenantScope(db, { userId: "owner-b" }))!;
+  ({ ownerA, attendantA, ownerB } = await seedTwoTenants(db));
 });
 
 afterEach(() => closeTestDatabase(db));

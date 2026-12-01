@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import type { WebhookInbox } from "@/modules/webhook-inbox";
+import type { TestJobQueue } from "@/test/support/job-queue";
 
 // Synthetic Meta webhook deliveries. Never commit real Contact payloads.
 
@@ -446,3 +448,14 @@ export const contactSyncChange = ({
     ),
   },
 });
+
+// Meta delivers the changes in one signed request, and every job it queued runs.
+export const deliverChanges = async (
+  inbox: Pick<WebhookInbox, "receive" | "process">,
+  queue: Pick<TestJobQueue, "take">,
+  ...changes: Parameters<typeof metaDelivery>
+) => {
+  const body = metaDelivery(...changes);
+  await inbox.receive({ body, signature: signMetaDelivery(body) });
+  for (const job of queue.take()) await inbox.process(job.inboxEventId);
+};

@@ -28,6 +28,7 @@ import { createTestJobQueue } from "@/test/support/job-queue";
 import { createTestNotifier } from "@/test/support/notifier";
 import {
   contactSyncChange,
+  deliverChanges,
   historyChange,
   messageEchoChange,
   metaAppSecret,
@@ -37,6 +38,7 @@ import {
   statusChange,
   textMessageChange,
 } from "@/test/support/meta-webhook";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let owner: TenantScope;
@@ -60,11 +62,8 @@ const receive = () =>
     text: "Meus dados",
     sentAt: new Date(clock.now().getTime() - 60 * 60 * 1000),
   });
-const deliver = async (...changes: Parameters<typeof metaDelivery>) => {
-  const body = metaDelivery(...changes);
-  await inbox.receive({ body, signature: signMetaDelivery(body) });
-  for (const job of queue.take()) await inbox.process(job.inboxEventId);
-};
+const deliver = (...changes: Parameters<typeof metaDelivery>) =>
+  deliverChanges(inbox, queue, ...changes);
 
 afterAll(() => closeTestDatabase(db));
 beforeAll(async () => {
@@ -84,15 +83,15 @@ beforeAll(async () => {
     { organizationId: "tenant", userId: "attendant", role: "member" },
     { organizationId: "other", userId: "other", role: "owner" },
   ]);
-  await db.insert(channel).values({
-    id: "channel",
-    tenantId: "tenant",
-    wabaId: "200",
-    phoneNumberId: "300",
-    displayPhoneNumber: "+5511999990000",
-    credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-    subscriptionFields: [],
-  });
+  await db.insert(channel).values(
+    testChannel({
+      id: "channel",
+      tenantId: "tenant",
+      wabaId: "200",
+      phoneNumberId: "300",
+      displayPhoneNumber: "+5511999990000",
+    }),
+  );
   owner = (await resolveTenantScope(db, { userId: "owner" }))!;
   attendant = (await resolveTenantScope(db, { userId: "attendant" }))!;
   otherOwner = (await resolveTenantScope(db, { userId: "other" }))!;
@@ -416,15 +415,15 @@ test("ambiguous deletion-second messages are suppressed; a message in the next s
 test("deletion erases the Contact's raw inbox events and settles their jobs, leaving other addresses", async () => {
   await db
     .insert(channel)
-    .values({
-      id: "other-channel",
-      tenantId: "other",
-      wabaId: "201",
-      phoneNumberId: "301",
-      displayPhoneNumber: "+5511999990001",
-      credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-      subscriptionFields: [],
-    })
+    .values(
+      testChannel({
+        id: "other-channel",
+        tenantId: "other",
+        wabaId: "201",
+        phoneNumberId: "301",
+        displayPhoneNumber: "+5511999990001",
+      }),
+    )
     .onConflictDoNothing();
   const conversationId = await receive();
   const found = (await repository().getConversation(conversationId!))!;

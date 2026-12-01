@@ -12,6 +12,8 @@ import {
 import { createTestClock, type TestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestMailer, type TestMailer } from "@/test/support/mailer";
+import { scopeOf } from "@/test/support/tenants";
+import { onboardTenant as onboard } from "@/test/support/onboarding";
 
 const appUrl = "https://bots.example.com";
 
@@ -23,26 +25,9 @@ let members: ReturnType<typeof createMemberManagement>;
 let adminId: string;
 let ownerScope: TenantScope;
 
-const scopeOf = async (userId: string, activeTenantId?: string) => {
-  const scope = await resolveTenantScope(db, { userId, activeTenantId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
-};
-
 const onboardTenant = async (tenantName: string, ownerEmail: string) => {
-  const created = await onboarding.createTenant(adminId, {
-    tenantName,
-    ownerEmail,
-  });
-  if (!created.ok) throw new Error("setup failed");
-  const accepted = await onboarding.acceptInvitation({
-    invitationId: created.invitationId,
-    acceptedTerms: true,
-    name: `Dono ${tenantName}`,
-    password: "senha-segura-123",
-  });
-  if (!accepted.ok) throw new Error("setup failed");
-  return scopeOf(accepted.userId, created.tenantId);
+  const { tenantId, ownerId } = await onboard(onboarding, adminId, { tenantName, ownerEmail });
+  return scopeOf(db, ownerId, tenantId);
 };
 
 const invite = async (email: string, scope = ownerScope) => {
@@ -59,7 +44,7 @@ const joinAsMember = async (scope: TenantScope, email: string) => {
     password: "senha-segura-123",
   });
   if (!accepted.ok) throw new Error(`setup failed: ${accepted.error}`);
-  return scopeOf(accepted.userId, scope.tenantId);
+  return scopeOf(db, accepted.userId, scope.tenantId);
 };
 
 afterEach(() => closeTestDatabase(db));
@@ -280,7 +265,7 @@ describe("removing Members", () => {
       password: "admin-password-123",
     });
     if (!accepted.ok) throw new Error("setup failed");
-    const admin = await scopeOf(accepted.userId, ownerScope.tenantId);
+    const admin = await scopeOf(db, accepted.userId, ownerScope.tenantId);
 
     expect(await members.removeMember(ownerScope, admin.memberId)).toEqual({
       ok: true,

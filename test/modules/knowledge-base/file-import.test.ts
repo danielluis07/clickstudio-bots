@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import type { Database } from "@/db/database";
 import { member, organization, user } from "@/db/schema";
 import { createKnowledgeBaseEditor } from "@/modules/knowledge-base";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import type { TenantScope } from "@/modules/tenancy";
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
+import { scopeOf } from "@/test/support/tenants";
 
 let db: Database;
 let editor: ReturnType<typeof createKnowledgeBaseEditor>;
@@ -13,12 +14,6 @@ let ownerA: TenantScope;
 
 const fixture = (name: string) =>
   new Uint8Array(readFileSync(new URL(`../../fixtures/knowledge-base/${name}`, import.meta.url)));
-
-const scopeOf = async (userId: string) => {
-  const scope = await resolveTenantScope(db, { userId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
-};
 
 afterEach(() => closeTestDatabase(db));
 
@@ -37,7 +32,7 @@ beforeEach(async () => {
     { organizationId: "tenant-a", userId: "owner-a", role: "owner" },
     { organizationId: "tenant-a", userId: "attendant-a", role: "member" },
   ]);
-  ownerA = await scopeOf("owner-a");
+  ownerA = await scopeOf(db, "owner-a");
 });
 
 describe("importing a file into the Knowledge base", () => {
@@ -118,7 +113,7 @@ describe("importing a file into the Knowledge base", () => {
   });
 
   test("only the owner imports; other Members are refused", async () => {
-    const attendant = await scopeOf("attendant-a");
+    const attendant = await scopeOf(db, "attendant-a");
 
     expect(
       await editor.importFile(attendant, {

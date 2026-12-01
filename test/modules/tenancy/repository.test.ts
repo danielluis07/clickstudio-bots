@@ -13,6 +13,8 @@ import {
 import { createTestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestMailer } from "@/test/support/mailer";
+import { scopeOf } from "@/test/support/tenants";
+import { onboardTenant as onboard } from "@/test/support/onboarding";
 
 const acceptedAt = new Date("2026-03-10T15:30:00.000Z");
 
@@ -24,27 +26,8 @@ let tenantB: { tenantId: string; ownerId: string };
 let scopeA: TenantScope;
 let scopeB: TenantScope;
 
-const onboardTenant = async (tenantName: string, ownerEmail: string) => {
-  const created = await onboarding.createTenant(adminId, {
-    tenantName,
-    ownerEmail,
-  });
-  if (!created.ok) throw new Error("setup failed");
-  const accepted = await onboarding.acceptInvitation({
-    invitationId: created.invitationId,
-    acceptedTerms: true,
-    name: `Dono ${tenantName}`,
-    password: "senha-segura-123",
-  });
-  if (!accepted.ok) throw new Error("setup failed");
-  return { tenantId: created.tenantId, ownerId: accepted.userId };
-};
-
-const resolve = async (userId: string, activeTenantId?: string) => {
-  const scope = await resolveTenantScope(db, { userId, activeTenantId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
-};
+const onboardTenant = (tenantName: string, ownerEmail: string) =>
+  onboard(onboarding, adminId, { tenantName, ownerEmail });
 
 const addPendingInvitation = async (tenantId: string, inviterId: string) => {
   const [created] = await db
@@ -77,8 +60,8 @@ beforeAll(async () => {
   }));
   tenantA = await onboardTenant("Clínica A", "dono@a.example");
   tenantB = await onboardTenant("Clínica B", "dono@b.example");
-  scopeA = await resolve(tenantA.ownerId);
-  scopeB = await resolve(tenantB.ownerId);
+  scopeA = await scopeOf(db, tenantA.ownerId);
+  scopeB = await scopeOf(db, tenantB.ownerId);
 });
 
 describe("resolving Tenant scope", () => {

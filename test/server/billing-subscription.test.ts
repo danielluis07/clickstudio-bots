@@ -16,6 +16,8 @@ import {
   createTestSubscriptionGateway,
   type TestSubscriptionGateway,
 } from "@/test/support/subscription-gateway";
+import { createTestBilling, testCard as card } from "@/test/support/billing";
+import { seedMember as seed } from "@/test/support/tenants";
 
 const day = 24 * 60 * 60 * 1000;
 let db: Database;
@@ -23,16 +25,11 @@ let clock: ReturnType<typeof createTestClock>;
 let gateway: TestSubscriptionGateway;
 let billing: Billing;
 
-const seedMember = async (role: "owner" | "member"): Promise<TenantScope> => {
-  await db.insert(user).values({ id: role, name: role, email: `${role}@sorriso.example` });
-  await db.insert(member).values({ organizationId: "tenant", userId: role, role });
-  return (await resolveTenantScope(db, { userId: role }))!;
-};
+const seedMember = (role: "owner" | "member"): Promise<TenantScope> =>
+  seed(db, { tenantId: "tenant", role, userId: role, email: `${role}@sorriso.example` });
 
 const actionAs = (scope: TenantScope, diagnostics = createTestDiagnostics()) =>
   createSubscribeAction({ billing, requireTenantScope: async () => scope, diagnostics });
-
-const card = { cardToken: "card-token", payerEmail: "pagamentos@sorriso.example" };
 
 const changeCardAs = (scope: TenantScope, diagnostics = createTestDiagnostics()) =>
   createChangeCardAction({ billing, requireTenantScope: async () => scope, diagnostics });
@@ -43,12 +40,7 @@ beforeEach(async () => {
   db = await createTestDatabase();
   clock = createTestClock(new Date("2026-12-01T12:00:00Z"));
   gateway = createTestSubscriptionGateway(clock);
-  billing = createBilling({
-    db,
-    clock,
-    enabled: true,
-    subscriptions: { gateway, appUrl: "https://bots.example.com" },
-  });
+  billing = createTestBilling({ db, clock, gateway });
   await db.insert(organization).values({ id: "tenant", name: "Clínica Sorriso", slug: "tenant" });
   await billing.launch();
 });

@@ -4,22 +4,17 @@ import { channel, member, organization, user } from "@/db/schema";
 import { createBotCore, readBotConfiguration } from "@/modules/bot";
 import { resolveChannelPhoneNumber } from "@/modules/channels";
 import { createKnowledgeBaseEditor, type NewKnowledgeBaseEntry } from "@/modules/knowledge-base";
-import { resolveTenantScope, type TenantScope } from "@/modules/tenancy";
+import type { TenantScope } from "@/modules/tenancy";
 import { createTestBotRepository } from "@/test/support/bot";
 import { createTestClock, type TestClock } from "@/test/support/clock";
 import { closeTestDatabase, createTestDatabase } from "@/test/support/database";
 import { createTestModel, type TestModel } from "@/test/support/model";
+import { scopeOf, testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let clock: TestClock;
 let editor: ReturnType<typeof createKnowledgeBaseEditor>;
 let ownerA: TenantScope;
-
-const scopeOf = async (userId: string) => {
-  const scope = await resolveTenantScope(db, { userId });
-  if (!scope) throw new Error("expected a Tenant scope");
-  return scope;
-};
 
 const added = async (input: NewKnowledgeBaseEntry, scope = ownerA) => {
   const result = await editor.addEntry(scope, input);
@@ -47,7 +42,7 @@ beforeEach(async () => {
     { organizationId: "tenant-a", userId: "attendant-a", role: "member" },
     { organizationId: "tenant-b", userId: "owner-b", role: "owner" },
   ]);
-  ownerA = await scopeOf("owner-a");
+  ownerA = await scopeOf(db, "owner-a");
 });
 
 describe("editing the Knowledge base", () => {
@@ -133,15 +128,15 @@ describe("what the Bot reads", () => {
   };
 
   test("the next reply after a save uses the saved Knowledge base of the turn's Tenant only", async () => {
-    await db.insert(channel).values({
-      id: "channel-a",
-      tenantId: "tenant-a",
-      wabaId: "201",
-      phoneNumberId: "301",
-      displayPhoneNumber: "+55 11 99999-0001",
-      credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-      subscriptionFields: [],
-    });
+    await db.insert(channel).values(
+      testChannel({
+        id: "channel-a",
+        tenantId: "tenant-a",
+        wabaId: "201",
+        phoneNumberId: "301",
+        displayPhoneNumber: "+55 11 99999-0001",
+      }),
+    );
     const route = (await resolveChannelPhoneNumber(db, "301"))!;
     const model = createTestModel();
     model.script({ text: "R$ 80." }, { text: "R$ 90." }, { text: "R$ 90." });
@@ -153,7 +148,7 @@ describe("what the Bot reads", () => {
     await added({ kind: "section", title: "Pagamento", body: "Aceitamos PIX." });
     await added(
       { kind: "faq", title: "Quanto custa a barba?", body: "A barba custa R$ 50." },
-      await scopeOf("owner-b"),
+      await scopeOf(db, "owner-b"),
     );
 
     await botFor(model).respond({ scope: route, conversationId: "conversation-a" });
@@ -177,7 +172,7 @@ describe("what the Bot reads", () => {
 
 describe("who may edit", () => {
   test("other Members read the Knowledge base but cannot add, edit or delete entries", async () => {
-    const attendant = await scopeOf("attendant-a");
+    const attendant = await scopeOf(db, "attendant-a");
     const id = await added({ kind: "faq", title: "Abre?", body: "Sim." });
 
     expect(
@@ -197,7 +192,7 @@ describe("who may edit", () => {
 
 describe("Tenant isolation", () => {
   test("each Tenant reads, edits and deletes only its own entries, and its cap counts only them", async () => {
-    const ownerB = await scopeOf("owner-b");
+    const ownerB = await scopeOf(db, "owner-b");
     const ofA = await added({ kind: "section", title: "Serviços", body: "x".repeat(29_992) });
     const ofB = await added({ kind: "faq", title: "Abre?", body: "Sim." }, ownerB);
 

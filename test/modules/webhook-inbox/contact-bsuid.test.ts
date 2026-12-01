@@ -22,15 +22,16 @@ import { createTestJobQueue } from "@/test/support/job-queue";
 import { createTestNotifier } from "@/test/support/notifier";
 import {
   contactSyncChange,
+  deliverChanges,
   historyChange,
   messageEchoChange,
   metaAppSecret,
   metaDelivery,
   referencingChange,
-  signMetaDelivery,
   statusChange,
   textMessageChange,
 } from "@/test/support/meta-webhook";
+import { testChannel } from "@/test/support/tenants";
 
 let db: Database;
 let owner: TenantScope;
@@ -46,11 +47,8 @@ const anaBsuid = "BR.13491208655302741918";
 const wamid = () => `wamid.bsuid.${++sequence}`;
 const at = (minutes: number) => String(clock.now().getTime() / 1000 + minutes * 60);
 
-const deliver = async (...changes: Parameters<typeof metaDelivery>) => {
-  const body = metaDelivery(...changes);
-  await inbox.receive({ body, signature: signMetaDelivery(body) });
-  for (const job of queue.take()) await inbox.process(job.inboxEventId);
-};
+const deliver = (...changes: Parameters<typeof metaDelivery>) =>
+  deliverChanges(inbox, queue, ...changes);
 const text = (from: string, bsuid?: string, minutes = 0) =>
   deliver(
     textMessageChange({ phoneNumberId, wamid: wamid(), from, bsuid, timestamp: at(minutes) }),
@@ -69,15 +67,15 @@ beforeAll(async () => {
     ["other", "301"],
   ]) {
     await db.insert(organization).values({ id, name: id, slug: id });
-    await db.insert(channel).values({
-      id: `channel-${id}`,
-      tenantId: id,
-      wabaId: `waba-${id}`,
-      phoneNumberId: number,
-      displayPhoneNumber: "+5511999990000",
-      credential: { keyVersion: "v1", iv: "", ciphertext: "", tag: "" },
-      subscriptionFields: [],
-    });
+    await db.insert(channel).values(
+      testChannel({
+        id: `channel-${id}`,
+        tenantId: id,
+        wabaId: `waba-${id}`,
+        phoneNumberId: number,
+        displayPhoneNumber: "+5511999990000",
+      }),
+    );
   }
   await db.insert(member).values({ organizationId: "tenant", userId: "owner", role: "owner" });
   owner = (await resolveTenantScope(db, { userId: "owner" }))!;
