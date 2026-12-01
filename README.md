@@ -109,7 +109,7 @@ for `bun run typecheck`. The `typescript` dependency aliases Microsoft's TypeScr
 compiler API. Keep both dependencies: replacing the compatibility alias with
 TypeScript 7 would break those tools. See [Microsoft's compatibility setup](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6-0).
 
-Next.js 16.4.2 resolves the `typescript` package directly, so its build check uses
+Next.js resolves the `typescript` package directly, so its build check uses
 compatibility TypeScript 6. Run `bun run typecheck` to validate with TypeScript 7;
 CI runs this command. `bun run typecheck:fast` is an additional local check using
 Bun's bundled checker. Both commands generate Next route types first.

@@ -17,7 +17,7 @@ export async function DashboardShell({ children }: { children: ReactNode }) {
     <SidebarProvider defaultOpen={cookieStore.get("sidebar_state")?.value !== "false"}>
       <TourProvider>
         <DashboardSidebar />
-        <SidebarInset className="min-w-0">
+        <SidebarInset className="min-h-dvh min-w-0">
           <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4 sm:px-6">
             <SidebarTrigger />
             <span className="shrink-0 text-sm text-muted-foreground">Painel</span>
@@ -33,7 +33,8 @@ export async function DashboardShell({ children }: { children: ReactNode }) {
           </header>
           {/* Outside the content's padding, which full-height pages cancel. */}
           <BillingBanner />
-          <div className="min-w-0 flex-1 px-4 py-8 sm:px-6">{children}</div>
+          {/* Positioned, so that the inbox can fill what the header and banner leave. */}
+          <div className="relative min-w-0 flex-1 px-4 py-8 sm:px-6">{children}</div>
         </SidebarInset>
       </TourProvider>
     </SidebarProvider>

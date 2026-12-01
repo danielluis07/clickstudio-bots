@@ -11,8 +11,8 @@ import { useSearchParam } from "@/hooks/use-search-param";
 import { cn } from "@/lib/utils";
 import { isWaitingFilter, useInboxRealtime } from "@/modules/conversations/hooks";
 
-// Edge to edge under the dashboard header: the list, then the open thread.
-// Small screens show one at a time.
+// Fills the dashboard's content area edge to edge, whatever is above it: the
+// list, then the open thread. Small screens show one at a time.
 export function Inbox({
   historyNotImported,
   canDeleteContacts,
@@ -28,7 +28,7 @@ export function Inbox({
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   return (
-    <div className="-mx-4 -my-8 flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col sm:-mx-6">
+    <div className="absolute inset-0 flex flex-col">
       {/* The list, and its heading, are hidden while a small screen shows a thread. */}
       {conversationId && <h1 className="sr-only lg:hidden">Conversas</h1>}
       {historyNotImported && (

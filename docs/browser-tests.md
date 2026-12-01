@@ -12,6 +12,7 @@ real browser and that Cache Components serve the protected segments.
 | Accept an owner invitation, Terms checkbox included | `test/e2e/invitation.e2e.ts` |
 | Open a Conversation and send a reply through the fake Meta | `test/e2e/inbox.e2e.ts` |
 | A Member cannot open another Tenant's Conversation by id | `test/e2e/inbox.e2e.ts` |
+| With the billing banner shown, Conversas fits a phone and a desktop, composer included | `test/e2e/inbox.e2e.ts` |
 | The owner reaches Configurações from the sidebar and sees Canal, Equipe and Termos aceitos | `test/e2e/settings.e2e.ts` |
 | A new owner gets the Tour on the Painel, skips it, does not get it again after a reload, and replays it with "Ver tour" from another page | `test/e2e/tour.e2e.ts` |
 | The owner's Painel shows Primeiros passos, the KPI row counting the seeded Conversation, both charts and the Handoff list, and the period selector changes the stats but not the reply meter | `test/e2e/overview.e2e.ts` |
