@@ -82,3 +82,26 @@ export const fakeGraphSends = async (): Promise<FakeSend[]> => {
   const response = await fetch(`${fakeGraphUrl}/__e2e/sends`);
   return (await response.json()) as FakeSend[];
 };
+
+// Shows a Suspended Tenant's banner without turning billing on for the suite:
+// rewrites the `billing.status` answer, which the browser may batch with others.
+export const showBillingBanner = async (page: Page) => {
+  const endpoint = "/api/trpc/";
+  await page.route(
+    (url) =>
+      url.origin === appOrigin &&
+      url.pathname.startsWith(endpoint) &&
+      url.pathname.includes("billing.status"),
+    async (route) => {
+      const { pathname } = new URL(route.request().url());
+      const index = pathname.slice(endpoint.length).split(",").indexOf("billing.status");
+      const response = await route.fetch();
+      const results = await response.json();
+      Object.assign(results[index].result.data.json, {
+        suspended: true,
+        suspensionCause: "charge_unpaid",
+      });
+      await route.fulfill({ response, json: results });
+    },
+  );
+};

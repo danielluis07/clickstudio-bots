@@ -1,5 +1,5 @@
 import { e2eAccessToken } from "./environment";
-import { expect, fakeGraphSends, signIn, test } from "./test";
+import { expect, fakeGraphSends, showBillingBanner, signIn, test } from "./test";
 
 test.beforeEach(async ({ page, fixtures }) => {
   await signIn(page, fixtures.alfa.ownerEmail, fixtures.password);
@@ -39,3 +39,22 @@ test("a Member cannot open another Tenant's Conversation by id", async ({ page, 
   await expect(page.getByText(fixtures.beta.contactName)).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Mensagem" })).toHaveCount(0);
 });
+
+for (const { screen, viewport } of [
+  { screen: "a phone", viewport: { width: 390, height: 844 } },
+  { screen: "a desktop", viewport: { width: 1280, height: 720 } },
+]) {
+  test(`with the billing banner, Conversas fits ${screen}`, async ({ page, fixtures }) => {
+    await page.setViewportSize(viewport);
+    await showBillingBanner(page);
+    await page.goto(`/painel/conversas?conversa=${fixtures.alfa.conversationId}`);
+
+    await expect(page.getByText(/O Bot parou de responder/)).toBeInViewport({ ratio: 1 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    );
+    expect.soft(overflow).toBe(0);
+    await expect(page.getByRole("textbox", { name: "Mensagem" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Enviar" })).toBeInViewport({ ratio: 1 });
+  });
+}
