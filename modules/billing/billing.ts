@@ -5,6 +5,7 @@ import { isPlatformAdmin } from "@/modules/identity";
 import { forbidden, recordAdminActivity, type TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
 import { reportDiagnostic, writeDiagnostic, type Diagnostics } from "@/platform/diagnostics";
+import { dayMs } from "@/platform/time";
 import {
   createSubscriptions,
   hasActiveSubscription,
@@ -16,7 +17,6 @@ import { readSuspensionCause } from "@/modules/billing/suspension";
 import { createWarnings, type WarningsConfig } from "@/modules/billing/warnings";
 
 export const trialDays = 30;
-const dayMs = 24 * 60 * 60 * 1000;
 const trialMs = trialDays * dayMs;
 // How long before the Trial end Members are warned it is ending.
 const trialWarningDays = 7;

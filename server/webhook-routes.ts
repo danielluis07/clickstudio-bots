@@ -5,9 +5,8 @@ import {
   type WebhookInbox,
 } from "@/modules/webhook-inbox";
 import { logError, reportError } from "@/platform/diagnostics";
+import { emptyResponse as empty, parseJson } from "@/server/http";
 import { readVerifiedBody, type QStashVerifier } from "@/server/qstash-verification";
-
-const empty = (status: number) => new Response(null, { status });
 
 const receiveStatus = {
   invalid_signature: 401,
@@ -63,14 +62,6 @@ export const createWhatsAppWebhookRoute = ({
 });
 
 const inboxJobSchema = z.strictObject({ inboxEventId: z.string().min(1).max(64) });
-const parseJson = (body: string): unknown => {
-  try {
-    return JSON.parse(body);
-  } catch {
-    // Malformed input is the caller's 400, not a failure.
-    return null;
-  }
-};
 
 export const createInboxJobRoute = (
   config: { inbox: WebhookInbox; verifier: QStashVerifier; url: string } | null,

@@ -21,8 +21,31 @@ const brickCard = z.object({
 const subscription = brickCard.extend({ payerEmail: z.email().max(254) });
 
 const cardMissingMessage = "Preencha os dados do cartão.";
-const unreachableMessage =
-  "Não foi possível falar com o Mercado Pago agora. Tente de novo em alguns minutos.";
+const unreachable: FormState = {
+  status: "error",
+  message: "Não foi possível falar com o Mercado Pago agora. Tente de novo em alguns minutos.",
+};
+
+// The operation's result, or null when it failed unexpectedly, which it reports.
+const unlessUnreachable = async <R extends object>(
+  operation: () => Promise<R>,
+  {
+    diagnostics,
+    kind,
+    scope,
+  }: {
+    diagnostics?: Diagnostics;
+    kind: Parameters<typeof reportError>[1];
+    scope: TenantScope;
+  },
+): Promise<R | null> => {
+  try {
+    return await operation();
+  } catch (error) {
+    await reportError(diagnostics, kind, error, { tenantId: scope.tenantId });
+    return null;
+  }
+};
 
 const errorMessages = {
   forbidden: "Apenas o responsável pelo negócio pode assinar o plano.",
@@ -66,15 +89,12 @@ export const createSubscribeAction =
       };
     }
 
-    let result: Awaited<ReturnType<Billing["subscribe"]>>;
-    try {
-      result = await billing.subscribe(scope, parsed.data);
-    } catch (error) {
-      await reportError(diagnostics, "billing_subscribe_failed", error, {
-        tenantId: scope.tenantId,
-      });
-      return { status: "error", message: unreachableMessage };
-    }
+    const result = await unlessUnreachable(() => billing.subscribe(scope, parsed.data), {
+      diagnostics,
+      kind: "billing_subscribe_failed",
+      scope,
+    });
+    if (!result) return unreachable;
     if (!result.ok) return { status: "error", message: errorMessages[result.error] };
     if (result.recovered)
       return {
@@ -112,15 +132,12 @@ export const createChangeCardAction =
     const parsed = brickCard.safeParse(input);
     if (!parsed.success) return { status: "error", message: cardMissingMessage };
 
-    let result: Awaited<ReturnType<Billing["changeCard"]>>;
-    try {
-      result = await billing.changeCard(scope, parsed.data);
-    } catch (error) {
-      await reportError(diagnostics, "billing_change_card_failed", error, {
-        tenantId: scope.tenantId,
-      });
-      return { status: "error", message: unreachableMessage };
-    }
+    const result = await unlessUnreachable(() => billing.changeCard(scope, parsed.data), {
+      diagnostics,
+      kind: "billing_change_card_failed",
+      scope,
+    });
+    if (!result) return unreachable;
     if (!result.ok) return { status: "error", message: changeCardErrorMessages[result.error] };
     return {
       status: "success",
@@ -145,15 +162,12 @@ export const createCancelSubscriptionAction =
   async (): Promise<FormState> => {
     const scope = await requireTenantScope();
 
-    let result: Awaited<ReturnType<Billing["cancelSubscription"]>>;
-    try {
-      result = await billing.cancelSubscription(scope);
-    } catch (error) {
-      await reportError(diagnostics, "billing_cancel_failed", error, {
-        tenantId: scope.tenantId,
-      });
-      return { status: "error", message: unreachableMessage };
-    }
+    const result = await unlessUnreachable(() => billing.cancelSubscription(scope), {
+      diagnostics,
+      kind: "billing_cancel_failed",
+      scope,
+    });
+    if (!result) return unreachable;
     if (!result.ok) return { status: "error", message: cancelErrorMessages[result.error] };
     return {
       status: "success",
