@@ -29,7 +29,7 @@ export function CancelSubscription({ botActiveUntil }: { botActiveUntil: Date | 
       <div>
         <Button
           type="button"
-          variant="outline"
+          variant="destructive"
           size="sm"
           onClick={() =>
             confirm({

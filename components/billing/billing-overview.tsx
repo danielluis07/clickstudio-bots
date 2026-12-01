@@ -2,10 +2,9 @@ import { BillingGuidance } from "@/components/billing/billing-guidance";
 import { CancelSubscription } from "@/components/billing/cancel-subscription";
 import { BillingSummary } from "@/components/billing/billing-summary";
 import { ChargeHistory } from "@/components/billing/charge-history";
-import { SubscribeForm } from "@/components/billing/subscribe-form";
+import { SubscribeSection } from "@/components/billing/subscribe-section";
 import { SubscriptionCardSection } from "@/components/billing/subscription-card-section";
 import { DashboardPage } from "@/components/dashboard/dashboard-page";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import type { BillingCharge, BillingCheckout } from "@/modules/billing";
 
 // The owner's billing page. The card form shows until the Tenant has a
@@ -29,20 +28,12 @@ export function BillingOverview({
       <div className="flex flex-col gap-6">
         <BillingSummary checkout={checkout} />
         <BillingGuidance checkout={checkout} />
-        {checkout.canSubscribe &&
-          (checkout.available && publicKey ? (
-            <SubscribeForm
-              publicKey={publicKey}
-              amountCents={checkout.planAmountCents}
-              defaultEmail={defaultEmail}
-            />
-          ) : (
-            <Alert>
-              <AlertDescription>
-                A cobrança ainda não está configurada neste ambiente.
-              </AlertDescription>
-            </Alert>
-          ))}
+        <SubscribeSection
+          canSubscribe={checkout.canSubscribe}
+          publicKey={checkout.available ? publicKey : null}
+          amountCents={checkout.planAmountCents}
+          defaultEmail={defaultEmail}
+        />
         {checkout.canChangeCard && checkout.subscription && (
           <SubscriptionCardSection
             subscription={checkout.subscription}
