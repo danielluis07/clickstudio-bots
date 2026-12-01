@@ -1,6 +1,7 @@
 import { ConnectWhatsAppButton } from "@/components/channels/connect-whatsapp-button";
 import { ConnectedChannel } from "@/components/channels/connected-channel";
 import { WhatsAppInstructions } from "@/components/channels/whatsapp-instructions";
+import { canConnectChannel } from "@/modules/channels";
 import { isOwner, type TenantScope } from "@/modules/tenancy";
 import { channelService } from "@/server/services";
 import { getWhatsAppSignupConfig } from "@/server/whatsapp";
@@ -8,8 +9,7 @@ import { getWhatsAppSignupConfig } from "@/server/whatsapp";
 export async function WhatsAppChannel({ scope }: { scope: TenantScope }) {
   const channel = await channelService.getChannel(scope);
   const owner = isOwner(scope);
-  // The owner connects a new Channel, or reconnects one Meta stopped serving.
-  const canConnect = owner && (!channel || channel.canReconnect);
+  const canConnect = canConnectChannel(scope, channel);
   const config = canConnect ? getWhatsAppSignupConfig() : null;
   return (
     <div className="flex flex-col gap-4">

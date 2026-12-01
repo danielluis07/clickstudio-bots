@@ -10,6 +10,7 @@ import {
   writeDiagnostic,
   type Diagnostics,
 } from "@/platform/diagnostics";
+import { dayMs } from "@/platform/time";
 import type {
   ProviderPayment,
   ProviderSubscription,
@@ -33,7 +34,7 @@ const inFlightMs = 60 * 1000;
 // How long an attempt is looked for, from its start or from the last sign that
 // it created something. How soon Mercado Pago's search finds a new preapproval
 // isn't documented.
-const searchMs = 3 * 24 * 60 * 60 * 1000;
+const searchMs = 3 * dayMs;
 
 // How many attempts one sweep run looks for at most (ADR 0007).
 const attemptBatch = 20;

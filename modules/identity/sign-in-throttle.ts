@@ -2,6 +2,7 @@ import { inArray, lt, sql } from "drizzle-orm";
 import type { Database } from "@/db/database";
 import { signInAttempt } from "@/db/schema";
 import type { Clock } from "@/platform/clock";
+import { deleteInBatches } from "@/platform/delete-in-batches";
 
 // Password checks allowed per client IP and per target email (#77). Every
 // attempt counts, right or wrong, so parallel guesses cannot slip past a
@@ -60,24 +61,23 @@ export const createSignInThrottle = ({ db, clock }: { db: Database; clock: Clock
 
 export type SignInThrottle = ReturnType<typeof createSignInThrottle>;
 
-const pruneBatchSize = 1_000;
-
-// Daily: deletes counters whose window ended, in batches so no statement
-// outlasts the role's statement timeout after a flood of distinct keys.
+// Daily: deletes counters whose window ended. A flood of distinct keys can
+// leave many.
 export const pruneSignInAttempts = async (db: Database, clock: Clock) => {
   const cutoff = new Date(clock.now().getTime() - longestWindowMs);
-  let total = 0;
-  for (;;) {
-    const batch = db
-      .select({ key: signInAttempt.key })
-      .from(signInAttempt)
-      .where(lt(signInAttempt.windowStartedAt, cutoff))
-      .limit(pruneBatchSize);
-    const deleted = await db
+  return deleteInBatches((limit) =>
+    db
       .delete(signInAttempt)
-      .where(inArray(signInAttempt.key, batch))
-      .returning({ key: signInAttempt.key });
-    total += deleted.length;
-    if (deleted.length < pruneBatchSize) return total;
-  }
+      .where(
+        inArray(
+          signInAttempt.key,
+          db
+            .select({ key: signInAttempt.key })
+            .from(signInAttempt)
+            .where(lt(signInAttempt.windowStartedAt, cutoff))
+            .limit(limit),
+        ),
+      )
+      .returning({ key: signInAttempt.key }),
+  );
 };

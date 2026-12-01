@@ -26,6 +26,7 @@ import {
   reportError,
   type Diagnostics,
 } from "@/platform/diagnostics";
+import { dayMs } from "@/platform/time";
 import { createAttempts, type OurSubscription } from "@/modules/billing/attempts";
 import {
   chargedBackStatus,
@@ -50,7 +51,7 @@ const planReason = "ClickStudio Bots: plano mensal";
 // The Grace period (ADR 0012): how long after a failed monthly charge the
 // Tenant keeps its Bot while Mercado Pago retries.
 const graceDays = 7;
-const graceMs = graceDays * 24 * 60 * 60 * 1000;
+const graceMs = graceDays * dayMs;
 const graceEndFrom = (failedAt: Date) => new Date(failedAt.getTime() + graceMs);
 
 // Whether the Tenant row's Tenant has an active Subscription. For statements
@@ -93,7 +94,7 @@ export type BrickCard = { cardToken: string; lastFourDigits?: string | null };
 
 // Mercado Pago's two times for one charge (the payment's and the
 // preapproval's) may differ a little. Further apart is another month's.
-const sameChargeMs = 24 * 60 * 60 * 1000;
+const sameChargeMs = dayMs;
 
 // How many Subscriptions one sweep run re-reads at most (ADR 0007).
 const reconcileBatch = 100;
