@@ -2,6 +2,7 @@
 
 import { cn } from "cn";
 import { DashboardRailSection } from "@/components/dashboard/dashboard-rail-section";
+import { ErrorText } from "@/components/forms/error-text";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { botOwnerOnlyMessages } from "@/modules/bot";
@@ -69,11 +70,7 @@ export function BotActivationStatus({ canActivate }: { canActivate: boolean }) {
           )}
         </>
       )}
-      {bot.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {bot.error}
-        </p>
-      )}
+      {bot.error && <ErrorText>{bot.error}</ErrorText>}
     </DashboardRailSection>
   );
 }

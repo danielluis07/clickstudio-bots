@@ -2,6 +2,7 @@
 
 import { cn } from "cn";
 import { DashboardRailSection } from "@/components/dashboard/dashboard-rail-section";
+import { ErrorText } from "@/components/forms/error-text";
 import { FirstSteps } from "@/components/overview/first-steps";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -45,11 +46,7 @@ export function OverviewBotStatus({ isOwner }: { isOwner: boolean }) {
           )}
         </div>
       )}
-      {bot.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {bot.error}
-        </p>
-      )}
+      {bot.error && <ErrorText>{bot.error}</ErrorText>}
     </DashboardRailSection>
   );
 }

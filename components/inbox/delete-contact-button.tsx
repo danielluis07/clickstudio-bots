@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@/components/forms/error-text";
 import { Button } from "@/components/ui/button";
 import { contactDisplayName, useDeleteContact } from "@/modules/conversations/hooks";
 import { useConfirm } from "@/providers/confirm-provider";
@@ -36,9 +37,7 @@ export function DeleteContactButton({
         Excluir contato
       </Button>
       {deletion.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          Não foi possível excluir o contato. Tente novamente.
-        </p>
+        <ErrorText>Não foi possível excluir o contato. Tente novamente.</ErrorText>
       )}
     </div>
   );

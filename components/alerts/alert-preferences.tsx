@@ -1,18 +1,14 @@
 "use client";
 
 import { AlertPreferenceSwitch } from "@/components/alerts/alert-preference-switch";
+import { ErrorText } from "@/components/forms/error-text";
 import { alertPreferenceOptions, useAlertPreferences } from "@/modules/conversations/hooks";
 
 // The signed-in Member's own Alert preferences. Each switch saves at once.
 export function AlertPreferences() {
   const { query, update, isOn, change, notificationsBlocked } = useAlertPreferences();
 
-  if (query.isError)
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        Não foi possível carregar suas notificações.
-      </p>
-    );
+  if (query.isError) return <ErrorText>Não foi possível carregar suas notificações.</ErrorText>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -28,15 +24,11 @@ export function AlertPreferences() {
         />
       ))}
       {notificationsBlocked && (
-        <p role="alert" className="text-sm text-destructive">
+        <ErrorText>
           O navegador não permitiu notificações. Libere nas configurações do site e tente de novo.
-        </p>
+        </ErrorText>
       )}
-      {update.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          Não foi possível salvar. Tente de novo.
-        </p>
-      )}
+      {update.isError && <ErrorText>Não foi possível salvar. Tente de novo.</ErrorText>}
     </div>
   );
 }

@@ -1,13 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { BotChannelStep } from "@/components/bot/bot-channel-step";
+import { SetupStepLink } from "@/components/bot/setup-step-link";
 import { DashboardRailSection } from "@/components/dashboard/dashboard-rail-section";
+import { ErrorText } from "@/components/forms/error-text";
 import { FirstStep } from "@/components/overview/first-step";
 import { Button } from "@/components/ui/button";
 import { useBotActivation } from "@/modules/bot/hooks";
-
-const stepLink = "text-sm font-medium text-primary underline-offset-4 hover:underline";
 
 // "Primeiros passos": while the Bot is not live, the owner's way through the
 // same checks as "Ativar Bot". An attendant only learns it is not live yet.
@@ -38,19 +37,13 @@ export function FirstSteps({ isOwner }: { isOwner: boolean }) {
           </span>
         </FirstStep>
         <FirstStep label="Perfil do negócio" done={status.profile}>
-          <Link href="/painel/bot/perfil" className={stepLink}>
-            Preencher
-          </Link>
+          <SetupStepLink step="profile" />
         </FirstStep>
         <FirstStep label="Base de conhecimento" done={status.knowledge}>
-          <Link href="/painel/base-de-conhecimento" className={stepLink}>
-            Adicionar
-          </Link>
+          <SetupStepLink step="knowledge" />
         </FirstStep>
         <FirstStep label="Testar o Bot" done={status.tested}>
-          <Link href="/painel/bot/testar" className={stepLink}>
-            Testar
-          </Link>
+          <SetupStepLink step="tested" />
         </FirstStep>
         <FirstStep label="Ativar o Bot" done={false}>
           <Button type="button" size="sm" disabled={!ready || bot.pending} onClick={bot.activate}>
@@ -58,11 +51,7 @@ export function FirstSteps({ isOwner }: { isOwner: boolean }) {
           </Button>
         </FirstStep>
       </ol>
-      {bot.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {bot.error}
-        </p>
-      )}
+      {bot.error && <ErrorText>{bot.error}</ErrorText>}
     </DashboardRailSection>
   );
 }
