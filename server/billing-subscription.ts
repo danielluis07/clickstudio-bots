@@ -84,13 +84,13 @@ export const createSubscribeAction =
     if (result.firstChargeAt)
       return {
         status: "success",
-        message: `Assinatura feita. A primeira cobrança será em ${formatDate(result.firstChargeAt)}, ${result.afterPaidMonth ? "quando termina o mês já pago" : "quando o teste termina"}.`,
+        message: `A primeira cobrança será em ${formatDate(result.firstChargeAt)}, ${result.afterPaidMonth ? "quando termina o mês já pago" : "quando o teste termina"}.`,
       };
     return {
       status: "success",
       message: result.suspended
-        ? "Assinatura feita. O Bot volta a responder assim que o Mercado Pago aprovar a cobrança."
-        : "Assinatura feita. O cartão será cobrado agora.",
+        ? "O Bot volta a responder assim que o Mercado Pago aprovar a cobrança."
+        : "O cartão será cobrado agora.",
     };
   };
 

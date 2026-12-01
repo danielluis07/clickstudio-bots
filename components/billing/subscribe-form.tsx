@@ -10,15 +10,18 @@ import { idleFormState, type FormState } from "@/server/actions/form-state";
 import { subscribeAction } from "@/server/actions/billing";
 
 // The payer's email and Mercado Pago's Card Payment Brick. The Brick sends
-// only a card token to `subscribeAction`; the page refreshes on success.
+// only a card token to `subscribeAction`; on success `onSubscribed` gets its
+// message and the page refreshes, which removes this form.
 export function SubscribeForm({
   publicKey,
   amountCents,
   defaultEmail,
+  onSubscribed,
 }: {
   publicKey: string;
   amountCents: number;
   defaultEmail: string;
+  onSubscribed: (message: string) => void;
 }) {
   const [email, setEmail] = useState(defaultEmail);
   const [state, setState] = useState<FormState>(idleFormState);
@@ -29,8 +32,11 @@ export function SubscribeForm({
     payerEmail: defaultEmail,
     async onSubmit(card) {
       const result = await subscribeAction({ ...card, payerEmail: email });
-      setState(result);
-      if (result.status === "error") throw new Error("subscribe refused");
+      if (result.status === "error") {
+        setState(result);
+        throw new Error("subscribe refused");
+      }
+      if (result.status === "success") onSubscribed(result.message);
       void refreshBillingStatus();
     },
   });

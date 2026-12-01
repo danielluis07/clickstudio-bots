@@ -69,7 +69,7 @@ test("an owner on Trial is told when the first charge happens", async () => {
   const owner = await seedMember("owner");
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
-    message: "Assinatura feita. A primeira cobrança será em 31/12/2026, quando o teste termina.",
+    message: "A primeira cobrança será em 31/12/2026, quando o teste termina.",
   });
 });
 
@@ -79,8 +79,7 @@ test("a Suspended owner is told the Bot returns once the charge is approved", as
   await billing.sweep();
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
-    message:
-      "Assinatura feita. O Bot volta a responder assim que o Mercado Pago aprovar a cobrança.",
+    message: "O Bot volta a responder assim que o Mercado Pago aprovar a cobrança.",
   });
 });
 
@@ -268,8 +267,7 @@ test("subscribing again within the month already paid for says the first charge 
 
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
-    message:
-      "Assinatura feita. A primeira cobrança será em 31/01/2027, quando termina o mês já pago.",
+    message: "A primeira cobrança será em 31/01/2027, quando termina o mês já pago.",
   });
 });
 
