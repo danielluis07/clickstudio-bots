@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@/components/forms/error-text";
 import { ContactDetailInput } from "@/components/inbox/contact-detail-input";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
@@ -32,11 +33,11 @@ export function ContactDetailsForm({ contact }: ContactDetailsFormProps) {
           />
         ))}
         {form.failed && (
-          <p role="alert" className="text-sm text-destructive">
+          <ErrorText>
             {form.invalid
               ? "Confira os dados: o e-mail precisa ser válido."
               : "Não foi possível salvar os dados."}
-          </p>
+          </ErrorText>
         )}
         {form.saved && (
           <p role="status" className="text-sm text-primary">

@@ -2,10 +2,8 @@ import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "driz
 import type { Database } from "@/db/database";
 import { inboxEvent } from "@/db/schema";
 import type { InboxEventInput } from "@/modules/webhook-inbox/split-delivery";
+import { deleteInBatches } from "@/platform/delete-in-batches";
 import type { ErrorClass } from "@/platform/diagnostics";
-
-// Expired raw events deleted per statement.
-const pruneBatchSize = 1_000;
 
 export const createInboxRepository = (db: Database) => ({
   async insert(events: InboxEventInput[], receivedAt: Date) {
@@ -187,23 +185,23 @@ export const createInboxRepository = (db: Database) => ({
     await db.update(inboxEvent).set({ alertedAt }).where(eq(inboxEvent.id, id));
   },
 
-  // In batches, so no statement outlasts the role's statement timeout
-  // however large the backlog grows (#148).
+  // Deletes expired raw events.
   async pruneBefore(cutoff: Date) {
-    let total = 0;
-    for (;;) {
-      const batch = db
-        .select({ id: inboxEvent.id })
-        .from(inboxEvent)
-        .where(lt(inboxEvent.receivedAt, cutoff))
-        .limit(pruneBatchSize);
-      const deleted = await db
+    return deleteInBatches((limit) =>
+      db
         .delete(inboxEvent)
-        .where(inArray(inboxEvent.id, batch))
-        .returning({ id: inboxEvent.id });
-      total += deleted.length;
-      if (deleted.length < pruneBatchSize) return total;
-    }
+        .where(
+          inArray(
+            inboxEvent.id,
+            db
+              .select({ id: inboxEvent.id })
+              .from(inboxEvent)
+              .where(lt(inboxEvent.receivedAt, cutoff))
+              .limit(limit),
+          ),
+        )
+        .returning({ id: inboxEvent.id }),
+    );
   },
 
   // Whether this call settled the event: false when it already was.

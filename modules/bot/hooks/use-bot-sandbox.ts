@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { submitOnEnter } from "@/hooks/submit-on-enter";
 import { captureFieldOptions } from "@/modules/bot/hooks/settings-labels";
 import type { SandboxContact, SandboxMessage } from "@/modules/bot/sandbox";
 import type { ModelHandoffReason } from "@/modules/bot/tools";
@@ -82,11 +83,7 @@ export const useBotSandbox = () => {
       pendingHandoff,
     });
   };
-  const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    submit();
-  };
+  const keyDown = submitOnEnter(() => submit());
 
   // A refusal for a Member who is not the owner already carries the server's message.
   const error = send.error

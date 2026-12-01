@@ -1,12 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { BotActivationStep } from "@/components/bot/bot-activation-step";
 import { BotChannelStep } from "@/components/bot/bot-channel-step";
+import { SetupStepLink } from "@/components/bot/setup-step-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBotActivation } from "@/modules/bot/hooks";
-
-const stepLink = "text-sm font-medium text-primary underline-offset-4 hover:underline";
 
 // The checks the Bot must pass before it can be activated. The Bot's state
 // and the activate and pause controls sit in the rail (BotActivationStatus).
@@ -43,27 +41,21 @@ export function BotActivation() {
           done={status.profile}
           status={status.profile ? "Salvo" : "Preencha e salve o perfil."}
         >
-          <Link href="/painel/bot/perfil" className={stepLink}>
-            Preencher
-          </Link>
+          <SetupStepLink step="profile" />
         </BotActivationStep>
         <BotActivationStep
           label="Base de conhecimento"
           done={status.knowledge}
           status={status.knowledge ? "Preenchida" : "Adicione ao menos uma informação."}
         >
-          <Link href="/painel/base-de-conhecimento" className={stepLink}>
-            Adicionar
-          </Link>
+          <SetupStepLink step="knowledge" />
         </BotActivationStep>
         <BotActivationStep
           label="Testar Bot"
           done={status.tested}
           status={status.tested ? "Concluído" : "Envie um teste após salvar suas alterações."}
         >
-          <Link href="/painel/bot/testar" className={stepLink}>
-            Testar
-          </Link>
+          <SetupStepLink step="tested" />
         </BotActivationStep>
         <BotActivationStep
           label="WhatsApp"

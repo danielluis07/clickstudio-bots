@@ -4,6 +4,7 @@ import { botTurnRecord } from "@/db/schema";
 import type { TurnTokens } from "@/modules/bot/turn";
 import type { ChannelRoute } from "@/modules/channels";
 import type { Clock } from "@/platform/clock";
+import { deleteInBatches } from "@/platform/delete-in-batches";
 import type { Diagnostics } from "@/platform/diagnostics";
 
 // How a live Bot turn ended, what it cost and how long it took (#137).
@@ -38,28 +39,27 @@ export const recordBotTurn = async (db: Database, scope: ChannelRoute, record: B
 };
 
 const retentionMonths = 13;
-const pruneBatchSize = 1_000;
 
 // Daily: deletes records older than 13 months, enough to compare a month's
-// cost with the same month a year before. In batches, so no statement
-// outlasts the role's statement timeout however large the backlog (#148).
+// cost with the same month a year before.
 export const pruneBotTurnRecords = async (db: Database, clock: Clock) => {
   const cutoff = new Date(clock.now());
   cutoff.setUTCMonth(cutoff.getUTCMonth() - retentionMonths);
-  let total = 0;
-  for (;;) {
-    const batch = db
-      .select({ id: botTurnRecord.id })
-      .from(botTurnRecord)
-      .where(lt(botTurnRecord.at, cutoff))
-      .limit(pruneBatchSize);
-    const deleted = await db
+  return deleteInBatches((limit) =>
+    db
       .delete(botTurnRecord)
-      .where(inArray(botTurnRecord.id, batch))
-      .returning({ id: botTurnRecord.id });
-    total += deleted.length;
-    if (deleted.length < pruneBatchSize) return total;
-  }
+      .where(
+        inArray(
+          botTurnRecord.id,
+          db
+            .select({ id: botTurnRecord.id })
+            .from(botTurnRecord)
+            .where(lt(botTurnRecord.at, cutoff))
+            .limit(limit),
+        ),
+      )
+      .returning({ id: botTurnRecord.id }),
+  );
 };
 
 // A Tenant's "Bot indisponível" Handoffs jump when, in the last hour, there

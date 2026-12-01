@@ -1,10 +1,10 @@
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin/admin-shell";
-import { AdminShellSkeleton } from "@/components/admin/admin-shell-skeleton";
+import { ShellSkeleton } from "@/components/app-shell/shell-skeleton";
 
 export default function AdminLayout({ children }: LayoutProps<"/admin">) {
   return (
-    <Suspense fallback={<AdminShellSkeleton />}>
+    <Suspense fallback={<ShellSkeleton label="Carregando administração" />}>
       <AdminShell>{children}</AdminShell>
     </Suspense>
   );

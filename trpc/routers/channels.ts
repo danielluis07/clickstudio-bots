@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isOwner } from "@/modules/tenancy";
-import { channelSignal } from "@/modules/channels";
+import { canConnectChannel, channelSignal } from "@/modules/channels";
 import { createTRPCRouter, tenantProcedure } from "@/trpc/init";
 
 export const channelsRouter = createTRPCRouter({
@@ -9,10 +9,9 @@ export const channelsRouter = createTRPCRouter({
   // the public signup identifiers.
   status: tenantProcedure.input(z.void()).query(async ({ ctx }) => {
     const found = await ctx.channels.getChannel(ctx.scope);
-    const owner = isOwner(ctx.scope);
-    const canConnect = owner && (!found || found.canReconnect);
+    const canConnect = canConnectChannel(ctx.scope, found);
     return {
-      isOwner: owner,
+      isOwner: isOwner(ctx.scope),
       canConnect,
       channel: found && {
         displayPhoneNumber: found.displayPhoneNumber,

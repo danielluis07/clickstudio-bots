@@ -221,6 +221,17 @@ export const createMercadoPagoGateway = ({
   const getPreapproval = async (id: string) =>
     toSubscription(await call("GET", `/preapproval/${resourceId(id)}`));
 
+  // The preapproval a request answers with, or `rejected` when Mercado Pago
+  // refuses it.
+  const subscriptionOrRejected = async (request: () => Promise<unknown>) => {
+    try {
+      return { ok: true as const, subscription: toSubscription(await request()) };
+    } catch (error) {
+      if (isRefusal(error)) return { ok: false as const, error: "rejected" as const, cause: error };
+      throw error;
+    }
+  };
+
   return {
     async createSubscription(subscription: {
       cardToken: string;
@@ -232,32 +243,27 @@ export const createMercadoPagoGateway = ({
       idempotencyKey: string;
       backUrl: string;
     }) {
-      try {
-        const body = {
-          reason: subscription.reason,
-          external_reference: subscription.externalReference,
-          payer_email: subscription.payerEmail,
-          card_token_id: subscription.cardToken,
-          auto_recurring: {
-            frequency: 1,
-            frequency_type: "months",
-            transaction_amount: subscription.amountCents / 100,
-            currency_id: "BRL",
-            ...(subscription.startDate ? { start_date: subscription.startDate.toISOString() } : {}),
-          },
-          back_url: subscription.backUrl,
-          status: "authorized",
-        };
+      const body = {
+        reason: subscription.reason,
+        external_reference: subscription.externalReference,
+        payer_email: subscription.payerEmail,
+        card_token_id: subscription.cardToken,
+        auto_recurring: {
+          frequency: 1,
+          frequency_type: "months",
+          transaction_amount: subscription.amountCents / 100,
+          currency_id: "BRL",
+          ...(subscription.startDate ? { start_date: subscription.startDate.toISOString() } : {}),
+        },
+        back_url: subscription.backUrl,
+        status: "authorized",
+      };
+      return subscriptionOrRejected(() =>
         // The header isn't documented for preapprovals, so nothing relies on it.
-        const created = await call("POST", "/preapproval", body, {
+        call("POST", "/preapproval", body, {
           "X-Idempotency-Key": subscription.idempotencyKey,
-        });
-        return { ok: true as const, subscription: toSubscription(created) };
-      } catch (error) {
-        if (isRefusal(error))
-          return { ok: false as const, error: "rejected" as const, cause: error };
-        throw error;
-      }
+        }),
+      );
     },
 
     fetchSubscription: getPreapproval,
@@ -301,17 +307,12 @@ export const createMercadoPagoGateway = ({
     // "Alterar cartão do meio de pagamento primário": a PUT with the new
     // `card_token_id`. `status: "authorized"` reactivates a paused one.
     async changeCard(id: string, change: { cardToken: string; resume: boolean }) {
-      try {
-        const changed = await call("PUT", `/preapproval/${resourceId(id)}`, {
+      return subscriptionOrRejected(() =>
+        call("PUT", `/preapproval/${resourceId(id)}`, {
           card_token_id: change.cardToken,
           ...(change.resume ? { status: "authorized" } : {}),
-        });
-        return { ok: true as const, subscription: toSubscription(changed) };
-      } catch (error) {
-        if (isRefusal(error))
-          return { ok: false as const, error: "rejected" as const, cause: error };
-        throw error;
-      }
+        }),
+      );
     },
 
     async fetchPayment(id: string) {

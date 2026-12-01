@@ -2,8 +2,7 @@ import { z } from "zod";
 import type { Billing } from "@/modules/billing";
 import { reportError, type Diagnostics } from "@/platform/diagnostics";
 import { isMercadoPagoResourceId, verifyMercadoPagoSignature } from "@/platform/mercado-pago";
-
-const empty = (status: number) => new Response(null, { status });
+import { emptyResponse as empty, parseJson } from "@/server/http";
 
 // Only what routing needs; the resource itself is fetched from Mercado Pago.
 const notificationSchema = z
@@ -15,15 +14,6 @@ const notificationSchema = z
       .catch(undefined),
   })
   .catch({});
-
-const parseJson = (body: string): unknown => {
-  try {
-    return JSON.parse(body);
-  } catch {
-    // A notification may come without a body; the query string still names it.
-    return null;
-  }
-};
 
 // Mercado Pago's webhooks for `subscription_preapproval`,
 // `subscription_authorized_payment` and `payment` (ADR 0012). The signed id
@@ -43,6 +33,7 @@ export const createMercadoPagoWebhookRoute = ({
   async POST(request: Request) {
     if (!billing || !secret) return empty(503);
     const query = new URL(request.url).searchParams;
+    // A notification may come without a body; the query string still names it.
     const body = notificationSchema.parse(parseJson(await request.text()));
     const bodyId = body.data?.id === undefined ? null : String(body.data.id);
     const id = query.get("data.id") ?? bodyId ?? query.get("id");

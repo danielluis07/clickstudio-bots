@@ -199,14 +199,21 @@ export const whatsAppWebhookRoute = createWhatsAppWebhookRoute({
   diagnostics,
 });
 
+// Every QStash delivery is signed with the same keys. Null without them, and
+// each route below then refuses its calls.
+const jobVerifier =
+  env.QSTASH_CURRENT_SIGNING_KEY && env.QSTASH_NEXT_SIGNING_KEY
+    ? createQStashJobVerifier({
+        currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
+        nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
+      })
+    : null;
+
 export const inboxJobRoute = createInboxJobRoute(
-  webhookInbox && env.QSTASH_CURRENT_SIGNING_KEY && env.QSTASH_NEXT_SIGNING_KEY
+  webhookInbox && jobVerifier
     ? {
         inbox: webhookInbox,
-        verifier: createQStashJobVerifier({
-          currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
-          nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
-        }),
+        verifier: jobVerifier,
         url: qstashJobUrl(env.APP_URL, "process-inbox-event"),
       }
     : null,
@@ -214,13 +221,10 @@ export const inboxJobRoute = createInboxJobRoute(
 );
 
 export const inboxFailureRoute = createInboxFailureRoute(
-  webhookInbox && env.QSTASH_CURRENT_SIGNING_KEY && env.QSTASH_NEXT_SIGNING_KEY
+  webhookInbox && jobVerifier
     ? {
         inbox: webhookInbox,
-        verifier: createQStashJobVerifier({
-          currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
-          nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
-        }),
+        verifier: jobVerifier,
         url: qstashJobUrl(env.APP_URL, "inbox-event-failed"),
         sourceUrl: qstashJobUrl(env.APP_URL, "process-inbox-event"),
       }
@@ -253,16 +257,10 @@ export const dailyCronRoute = createDailyCronRoute({
 
 // Called every 30 minutes by a QStash schedule (ADR 0007).
 export const sweepRoute = createSweepRoute({
-  config:
-    env.QSTASH_CURRENT_SIGNING_KEY && env.QSTASH_NEXT_SIGNING_KEY
-      ? {
-          url: qstashJobUrl(env.APP_URL, "sweep"),
-          verifier: createQStashJobVerifier({
-            currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
-            nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
-          }),
-        }
-      : null,
+  config: jobVerifier && {
+    url: qstashJobUrl(env.APP_URL, "sweep"),
+    verifier: jobVerifier,
+  },
   diagnostics,
   tasks: () => {
     // What this run may spend on Mercado Pago, in all its billing tasks.
@@ -314,14 +312,11 @@ export const sweepRoute = createSweepRoute({
 });
 
 export const botJobRoute = createBotJobRoute(
-  liveBot && env.QSTASH_CURRENT_SIGNING_KEY && env.QSTASH_NEXT_SIGNING_KEY
+  liveBot && jobVerifier
     ? {
         bot: liveBot,
         url: qstashJobUrl(env.APP_URL, "run-bot-turn"),
-        verifier: createQStashJobVerifier({
-          currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
-          nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
-        }),
+        verifier: jobVerifier,
       }
     : null,
   diagnostics,
