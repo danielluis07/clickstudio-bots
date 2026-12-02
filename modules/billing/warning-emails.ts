@@ -17,7 +17,7 @@ const copy: Record<
     subject: `O período de teste de ${tenantName} está terminando`,
     paragraphs: [
       `O período de teste de ${tenantName} no ClickStudio Bots termina em ${formatDateTime(eventAt)}.`,
-      "Depois disso, o Bot para de responder até o plano ser assinado. Assinando antes, a primeira cobrança só acontece quando o teste termina.",
+      "Depois disso, o Bot para de responder até o plano ser assinado. Assinando antes, a primeira cobrança só acontece depois que o teste termina.",
     ],
     link: "Assine o plano",
   }),

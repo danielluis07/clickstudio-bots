@@ -155,7 +155,7 @@ test("the owner tries again: what the lost attempt created is kept, and nothing 
 
   expect(await billing().subscribe(owner, { ...card, cardToken: "another" })).toEqual({
     ok: true,
-    firstChargeAt: new Date("2026-12-31T12:00:00Z"),
+    firstChargeAt: new Date("2027-01-01T12:00:00Z"),
     afterPaidMonth: false,
     suspended: false,
     recovered: true,

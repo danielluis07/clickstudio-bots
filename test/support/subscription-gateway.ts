@@ -21,6 +21,10 @@ export type TestSubscriptionGateway = SubscriptionGateway & {
   rejectNext(): void;
   // The next create succeeds at Mercado Pago, and its answer never arrives.
   loseNextAnswer(): void;
+  // The next create is charged at once whatever its start date, as Mercado
+  // Pago does with a near one (#340). `reported: false` answers before the
+  // charge shows: no last charge yet, the next one a month ahead.
+  chargeNextAtOnce(options?: { reported?: boolean }): void;
   // Every cancel fails until told otherwise.
   failCancels(failing: boolean): void;
   // Mercado Pago's search finds nothing until told otherwise.
@@ -45,6 +49,7 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
   const searches: TestSubscriptionGateway["searches"] = [];
   let reject = false;
   let loseAnswer = false;
+  let chargeAtOnce: { reported: boolean } | null = null;
   let cancelsFail = false;
   let hidden = false;
   const rejected = () => {
@@ -73,6 +78,9 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     },
     loseNextAnswer: () => {
       loseAnswer = true;
+    },
+    chargeNextAtOnce: ({ reported = true } = {}) => {
+      chargeAtOnce = { reported };
     },
     failCancels: (failing) => {
       cancelsFail = failing;
@@ -116,18 +124,27 @@ export const createTestSubscriptionGateway = (clock: Clock): TestSubscriptionGat
     async createSubscription(subscription) {
       created.push(subscription);
       if (rejected()) return { ok: false, error: "rejected", cause: new Error("Refused") };
-      const record = {
+      const now = clock.now();
+      const record: ProviderSubscription = {
         id: `preapproval-${created.length}`,
         status: "authorized",
         payerEmail: subscription.payerEmail,
         amountCents: subscription.amountCents,
-        nextChargeAt: subscription.startDate ?? clock.now(),
+        nextChargeAt: subscription.startDate ?? now,
         lastCharge: null,
-        modifiedAt: clock.now(),
-        createdAt: clock.now(),
+        modifiedAt: now,
+        createdAt: now,
         cardBrand: "visa",
         externalReference: subscription.externalReference,
       };
+      const atOnce = chargeAtOnce;
+      chargeAtOnce = null;
+      if (atOnce) {
+        const nextChargeAt = new Date(now);
+        nextChargeAt.setUTCMonth(nextChargeAt.getUTCMonth() + 1);
+        record.nextChargeAt = nextChargeAt;
+        if (atOnce.reported) record.lastCharge = { at: now, amountCents: record.amountCents };
+      }
       subscriptions.set(record.id, record);
       if (loseAnswer) {
         loseAnswer = false;

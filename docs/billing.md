@@ -147,11 +147,18 @@ then creates a `preapproval` with the card token, the Plan's amount in BRL, a
 monthly frequency, `external_reference` set to the attempt's reference and
 `status: "authorized"`:
 
-- **During the Trial**, `start_date` is the Trial end, so the first charge is
-  on that day, at the time of day the Subscription was created: possibly
-  hours after the Trial end. In the sandbox, a `start_date` only minutes ahead
-  was charged at once
-  ([#340](https://github.com/danielluis07/clickstudio-bots/issues/340)).
+- **During the Trial**, `start_date` is **one day after** the Trial end.
+  Mercado Pago charges on the `start_date`'s calendar day (in its `-04:00`
+  zone) at the time of day the Subscription was created, and charges at once
+  when that day is today (see [The `start_date`
+  cutoff](#the-start_date-cutoff)). A `start_date` equal to the Trial end
+  could be charged up to a day before it, or at once on its last day. One day
+  later, the first charge always lands after the Trial end, within two days
+  of it. The owner gets those hours for free.
+  The owner's confirmation takes the date from Mercado Pago's answer, not
+  from the `start_date` sent. If the answer carries a charge
+  (`summarized.last_charged_date`), or a `next_payment_date` a day or more
+  after the `start_date`, the owner is told the card is charged now.
 - **While Suspended** (or with billing off, or a Trial that ended before the
   sweep ran), there is no `start_date`, so the card is charged at once. The
   suspension ends when that charge's approval arrives (see below), not when
@@ -325,8 +332,9 @@ run after that Suspends it.
 That date is stored in `subscription.paid_until`. Before cancelling,
 `GET /preapproval/{id}` is read and applied, so a charge whose webhook was
 lost still counts, and its `next_payment_date` becomes `paid_until`: the
-Trial end for a Subscription made during the Trial, otherwise the end of the
-month the last charge paid for. A `cancelled` Subscription with `paid_until`
+first charge's date for a Subscription not charged yet (up to two days after
+the Trial end or the previous paid month, see above), otherwise the end of
+the month the last charge paid for. A `cancelled` Subscription with `paid_until`
 in the future still pays for the Plan (`paysForPlan`). With a charge overdue
 nothing is paid for: `paid_until` stays null and the Bot stops when the
 [Grace period](#grace-period) ends. A Subscription Mercado Pago cancelled by
@@ -337,10 +345,17 @@ Mercado Pago made but answered too late still keeps the paid month.
 
 After cancelling, the billing page shows "Bot ativo até" with the date the
 Bot stops, and the card form again. **Subscribing again before that date**
-sets `start_date` to `paid_until` (or the Trial end, whichever is later), so
-the new Subscription's first charge is on the day the paid month ends, and
-nothing is charged twice. With a charge overdue, subscribing again charges at
-once, as while Suspended.
+sets `start_date` to one day after `paid_until` (or the Trial end, whichever
+is later), so the new Subscription's first charge lands within two days after
+the paid month ends, and nothing is charged twice. With a charge overdue,
+subscribing again charges at once, as while Suspended.
+
+Accepted: an owner who cancels before the first charge keeps the Bot until
+that charge's date, up to two days past the Trial end or the paid month. Each
+cancel and new subscribe before a first charge moves that date about a day
+further. Each round needs a new card through the Brick, and stopping it would
+need the original end kept in its own column, so it is accepted
+([#340](https://github.com/danielluis07/clickstudio-bots/issues/340)).
 
 If Mercado Pago can't be reached, nothing changes, `billing_cancel_failed` is
 reported, and the owner is asked to try again.
@@ -714,8 +729,8 @@ Not observed:
   `summarized.last_charged_date` on a refusal, the overdue charge after a card
   change, and resuming a paused Subscription.
 - **A monthly renewal**: one is due on 2027-01-01.
-- **A `start_date` more than 30 days ahead**, and a charge on the Trial-end day
-  itself.
+- **A `start_date` more than 30 days ahead**, and whether a waiting charge
+  is actually made on its day.
 - **A payer email** other than the test buyer's; `X-Idempotency-Key`; the
   search by `payer_email`; the legacy `?id=` notification;
   `topic_chargebacks_wh`; subscribing while Suspended; cancelling a Tenant;
@@ -724,10 +739,37 @@ Not observed:
 Differences, each with its issue:
 [#339](https://github.com/danielluis07/clickstudio-bots/issues/339) (an
 authorized payment isn't readable at first),
-[#340](https://github.com/danielluis07/clickstudio-bots/issues/340) (a near
-`start_date` is charged at once) and
+[#340](https://github.com/danielluis07/clickstudio-bots/issues/340) (a
+`start_date` on the same day is charged at once, see below) and
 [#345](https://github.com/danielluis07/clickstudio-bots/issues/345) (the
 search order).
+
+### The `start_date` cutoff
+
+Observed on 2026-12-02 for #340, with the production monthly interval: ten
+preapprovals created at 17:32 `-04:00`, each with a `start_date` further
+ahead, read back 90 s later, then cancelled.
+
+| `start_date` ahead | Its day in `-04:00` | Result |
+| --- | --- | --- |
+| 5 min, 30 min, 2 h | the same day | charged at once |
+| 6 h (23:32 `-04:00`, already the next day in Brasília) | the same day | charged at once |
+| 12 h, 23 h, 24 h, 25 h | the next day | waits: `free_trial` of 1 day |
+| 2 days, 3 days | 2 and 3 days later | waits: `free_trial` of 2 and 3 days |
+
+- **The cutoff is the calendar day in `-04:00`**, the zone of every date
+  Mercado Pago returns, not a number of hours: a `start_date` on the day of
+  creation is charged at once, one on any later day waits.
+- **A waiting charge takes the `start_date`'s day and the creation's time of
+  day.** With `start_date` 12 h ahead (05:32 next day), `next_payment_date`
+  was 17:32 that day, 12 h later; with 25 h ahead (18:32 next day), it was
+  17:32, an hour **before** the `start_date`. So the charge can come up to a
+  day before or after the `start_date`.
+- **A charge made at once is in the create answer**:
+  `summarized.last_charged_date` was set, `free_trial` null and
+  `next_payment_date` a month later, in all four.
+- `free_trial` is in days (`frequency_type: "days"`, `first_invoice_offset`
+  the number of days) for short offsets, and in months for 30 days.
 
 ### What Mercado Pago's docs do and don't settle
 
@@ -742,9 +784,9 @@ Node SDK's source:
 - **`start_date`**: **observed**: 30 days ahead is accepted and becomes
   `auto_recurring.free_trial`; `next_payment_date` keeps the day but takes the
   creation's time of day. Without one, the first installment is charged
-  within seconds, not after an hour. Only minutes ahead, it is charged at once
-  ([#340](https://github.com/danielluis07/clickstudio-bots/issues/340)). More
-  than 30 days ahead, and the charge on the day itself, weren't observed.
+  within seconds, not after an hour. On the day of creation, it is charged at
+  once ([The `start_date` cutoff](#the-start_date-cutoff)). More than 30 days
+  ahead, and the charge on the day itself, weren't observed.
 - **Which payment belongs to a Subscription**: **observed**:
   `GET /authorized_payments/{id}` names the `preapproval_id`, but answers 404
   for about a minute after the charge

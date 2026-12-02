@@ -54,6 +54,19 @@ const graceDays = 7;
 const graceMs = graceDays * dayMs;
 const graceEndFrom = (failedAt: Date) => new Date(failedAt.getTime() + graceMs);
 
+// When a new Subscription is first charged, from Mercado Pago's answer rather
+// than the `start_date` sent, or null when it is charged now. Mercado Pago
+// charges at once a `start_date` on the day of creation (#340): the answer
+// then carries the charge, or, if the charge isn't in it yet, a next charge
+// one interval later. One that waits keeps the `start_date`'s day at the time
+// of day it was created, so less than a day off.
+const firstChargeOf = (provider: ProviderSubscription, startDate: Date | null, now: Date) => {
+  if (!startDate || provider.lastCharge) return null;
+  const at = provider.nextChargeAt ?? startDate;
+  if (at <= now || at.getTime() - startDate.getTime() >= dayMs) return null;
+  return at;
+};
+
 // Whether the Tenant row's Tenant has an active Subscription. For statements
 // on `organization`.
 export const hasActiveSubscription = sql<boolean>`exists(
@@ -687,11 +700,12 @@ export const createSubscriptions = ({
     },
 
     // Subscribes the scope's Tenant with a card token from the Brick. During
-    // the Trial the first charge is on the Trial end; otherwise (Suspended,
-    // or billing off) the card is charged now. A Tenant whose Subscription
-    // isn't cancelled can't subscribe again. An attempt that never got its
-    // answer is settled first: if it did create the Subscription, that one is
-    // kept and nothing new is created (`recovered`).
+    // the Trial the first charge waits until after the Trial end; otherwise
+    // (Suspended, or billing off) the card is charged now. `firstChargeAt` is
+    // the date Mercado Pago answered, or null when it charges now. A Tenant
+    // whose Subscription isn't cancelled can't subscribe again. An attempt
+    // that never got its answer is settled first: if it did create the
+    // Subscription, that one is kept and nothing new is created (`recovered`).
     async subscribe(scope: TenantScope, card: BrickCard & { payerEmail: string }) {
       if (!(await canManage(scope))) return forbidden;
       if (!config) return { ok: false as const, error: "unavailable" as const };
@@ -721,7 +735,12 @@ export const createSubscriptions = ({
       const trialEnd = ahead(trialEndsAt);
       const paidEnd = ahead(previous?.paidUntil);
       const afterPaidMonth = Boolean(paidEnd && (!trialEnd || paidEnd > trialEnd));
-      const startDate = afterPaidMonth ? paidEnd : trialEnd;
+      const end = afterPaidMonth ? paidEnd : trialEnd;
+      // Mercado Pago charges on the `start_date`'s calendar day, at the time
+      // of day the Subscription was created, and at once when that day is
+      // today (#340): up to a day before the date sent. A day later, the
+      // charge always lands after the end, within two days of it.
+      const startDate = end && new Date(end.getTime() + dayMs);
       // A failure from here on leaves the attempt open: if the Subscription
       // was created, its notification, the sweep or a retry adopts it.
       const attempt = await attempts.open(scope, card);
@@ -751,12 +770,13 @@ export const createSubscriptions = ({
       if (stored !== "stored" && (await attempts.discard(attempt, provider.id)) === "discarded")
         return active ? alreadySubscribed : cardRejected;
       await attempts.close(attempt, "subscribed");
+      const firstChargeAt = firstChargeOf(provider, startDate, clock.now());
       return {
         ok: true as const,
-        firstChargeAt: startDate,
+        firstChargeAt,
         // Whether the first charge waits for the month already paid for,
         // rather than for the Trial end.
-        afterPaidMonth,
+        afterPaidMonth: Boolean(firstChargeAt) && afterPaidMonth,
         suspended,
         // Whether an earlier attempt had already made it.
         recovered: false,
