@@ -1,0 +1,12 @@
+{
+  "action": "payment.created",
+  "api_version": "v1",
+  "data": {
+    "id": "192730419598"
+  },
+  "date_created": "2026-12-01T17:51:46Z",
+  "id": 48522909731260264,
+  "live_mode": true,
+  "type": "payment",
+  "user_id": "1000000002"
+}

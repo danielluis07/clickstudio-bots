@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { createMercadoPagoWebhookRoute } from "@/server/mercado-pago-webhook";
 import { createTestDiagnostics } from "@/test/support/diagnostics";
@@ -115,4 +116,27 @@ test("without Mercado Pago configured, notifications are refused", async () => {
   const route = createMercadoPagoWebhookRoute({ billing: null, secret: null });
   const response = await notify(route, { query: "?data.id=1", signature: sign("1") });
   expect(response.status).toBe(503);
+});
+
+test("Mercado Pago's recorded notifications reach billing by their type and id", async () => {
+  const { route, received } = setup();
+  for (const name of ["payment", "authorized-payment", "preapproval"]) {
+    const body = JSON.parse(
+      readFileSync(
+        new URL(`../fixtures/mercado-pago/notification-${name}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as { type: string; data: { id: string } };
+    const response = await notify(route, {
+      query: `?data.id=${body.data.id}&type=${body.type}`,
+      body,
+      signature: sign(body.data.id),
+    });
+    expect(response.status).toBe(200);
+  }
+  expect(received).toEqual([
+    { type: "payment", id: "192730419598" },
+    { type: "subscription_authorized_payment", id: "7034500955" },
+    { type: "subscription_preapproval", id: "ede239214b3249d593f5b7f4424d6f29" },
+  ]);
 });

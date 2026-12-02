@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import {
   createMercadoPagoGateway,
@@ -428,6 +429,80 @@ describe("Mercado Pago gateway", () => {
 const secret = "test-secret";
 const requestId = "bb56a2f1-6aae-46ac-982e-9dcd3581d08e";
 const signed = "ts=1704908010,v1=aa03614f237c28380f08b45b5ad11eea289b7546c54c5c6a042611e605f16b3d";
+
+// Mercado Pago's answers in the sandbox (#301), with the account's, payer's,
+// card's and Tenant's identifiers replaced.
+const recorded = (name: string): unknown =>
+  JSON.parse(
+    readFileSync(new URL(`../fixtures/mercado-pago/${name}.json`, import.meta.url), "utf8"),
+  );
+const recordedSubscription = "ede239214b3249d593f5b7f4424d6f29";
+const recordedReference = "019a0871-5e00-7000-8000-000000000001_0123456789abcdef01234567";
+
+describe("Mercado Pago's recorded answers", () => {
+  const answering = (name: string, status = 200) =>
+    gatewayAnswering(() => Response.json(recorded(name), { status })).gateway;
+
+  test("a new preapproval, charged at once: an empty payer email and the first charge", async () => {
+    expect(await answering("preapproval-created").fetchSubscription(recordedSubscription)).toEqual({
+      id: recordedSubscription,
+      status: "authorized",
+      payerEmail: null,
+      amountCents: 9990,
+      nextChargeAt: new Date("2026-12-02T17:51:47Z"),
+      lastCharge: { at: new Date("2026-12-01T17:51:47Z"), amountCents: 9990 },
+      modifiedAt: new Date("2026-12-01T17:51:47.970Z"),
+      createdAt: new Date("2026-12-01T17:51:46Z"),
+      cardBrand: "master",
+      externalReference: recordedReference,
+    });
+  });
+
+  test("the first charge's payment names no preapproval, only the reference", async () => {
+    expect(await answering("payment-first-charge").fetchPayment("192730419598")).toMatchObject({
+      status: "approved",
+      amountCents: 9990,
+      subscriptionId: null,
+      externalReference: recordedReference,
+    });
+  });
+
+  test("a renewal's payment names its preapproval in its metadata", async () => {
+    expect(await answering("payment-renewal").fetchPayment("192934551946")).toMatchObject({
+      status: "approved",
+      amountCents: 9990,
+      subscriptionId: recordedSubscription,
+      externalReference: recordedReference,
+    });
+  });
+
+  test("an authorized payment names its preapproval and payment, once readable", async () => {
+    expect(
+      await answering("authorized-payment-renewal").fetchAuthorizedPayment("7034551907"),
+    ).toEqual({ subscriptionId: recordedSubscription, paymentId: "192934551946" });
+
+    // Read within seconds of the charge, it doesn't exist yet (#339).
+    const failure = await answering("authorized-payment-not-ready", 404)
+      .fetchAuthorizedPayment("7034500955")
+      .catch((error) => error);
+    expect(failure).toBeInstanceOf(MercadoPagoRequestError);
+    expect(failure.httpStatus).toBe(404);
+  });
+
+  test("a card refused when changing it is a refusal; a cancel reads cancelled", async () => {
+    expect(
+      await answering("card-change-refused", 402).changeCard(recordedSubscription, {
+        cardToken: "card-token",
+        resume: false,
+      }),
+    ).toMatchObject({ ok: false, error: "rejected" });
+    expect(
+      await answering("preapproval-cancelled").updateSubscription(recordedSubscription, {
+        status: "cancelled",
+      }),
+    ).toMatchObject({ status: "cancelled", nextChargeAt: new Date("2026-12-03T17:51:47Z") });
+  });
+});
 
 describe("Mercado Pago webhook signature", () => {
   test("accepts the HMAC of the id, request id and timestamp", () => {
