@@ -1,0 +1,12 @@
+{
+  "action": "updated",
+  "application_id": 1000000003,
+  "data": {
+    "id": "ede239214b3249d593f5b7f4424d6f29"
+  },
+  "date": "2026-12-01T17:51:48Z",
+  "entity": "preapproval",
+  "id": 48522912415620550,
+  "type": "subscription_preapproval",
+  "version": 2
+}

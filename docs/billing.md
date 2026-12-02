@@ -148,7 +148,10 @@ monthly frequency, `external_reference` set to the attempt's reference and
 `status: "authorized"`:
 
 - **During the Trial**, `start_date` is the Trial end, so the first charge is
-  on that day.
+  on that day, at the time of day the Subscription was created: possibly
+  hours after the Trial end. In the sandbox, a `start_date` only minutes ahead
+  was charged at once
+  ([#340](https://github.com/danielluis07/clickstudio-bots/issues/340)).
 - **While Suspended** (or with billing off, or a Trial that ended before the
   sweep ran), there is no `start_date`, so the card is charged at once. The
   suspension ends when that charge's approval arrives (see below), not when
@@ -406,14 +409,20 @@ so leave it unresolved and look again until the Tenant is gone.
 4. **An approved charge ends a suspension.** A charge of one of our
    Subscriptions, for at least the Subscription's amount and made after the
    Tenant was Suspended, clears `suspended_at`, and the Bot replies again.
-   Mercado Pago's small card check doesn't count, and neither does a
+   Mercado Pago's card check (R$ 0,00) doesn't count, and neither does a
    replayed payment from before the suspension. Three signals carry a charge,
    so a missing topic or field doesn't leave a paying Tenant Suspended:
-   - an `approved` payment, found through its authorized payment;
+   - an `approved` payment, found through its authorized payment. That can
+     be read only about a minute after the charge, so its first
+     notifications fail and are sent again
+     ([#339](https://github.com/danielluis07/clickstudio-bots/issues/339));
    - an `approved` payment linked to the Subscription
      (`point_of_interaction.transaction_data.subscription_id` or
      `metadata.preapproval_id`), or else through its `external_reference`
-     to the attempt that made the Subscription;
+     to the attempt that made the Subscription. A renewal's payment carries
+     `metadata.preapproval_id`; the first charge's carries neither, and is
+     matched by `external_reference`, which Mercado Pago copies from the
+     `preapproval` to its payments;
    - the preapproval's own `summarized.last_charged_date` and
      `last_charged_amount`, read on every `subscription_preapproval`
      notification.
@@ -679,8 +688,46 @@ Brazilian test cards (expiry `11/30`):
 
 The cardholder name picks the outcome: `APRO` approves and `OTHE` refuses
 (others such as `FUND` and `SECU` refuse for a given reason). Use CPF
-`12345678909`. To test the Suspended path, let a Tenant's Trial end (or set
+`12345678909`. A refusing name is refused as soon as the card is checked:
+changing the card to one answers 402. So a **refused renewal can't be
+produced in the sandbox**, and nothing that depends on one has been observed
+(see [Sandbox results](#sandbox-results)). To try the Grace period, use the
+monthly interval in production with a card you control. To test the Suspended path, let a Tenant's Trial end (or set
 `trial_ends_at` in the past), run the sweep, then subscribe.
+
+### Sandbox results
+
+Observed on 2026-12-01 and 02 with test credentials, through the webhook
+([#301](https://github.com/danielluis07/clickstudio-bots/issues/301)). The
+recorded answers are fixtures for the adapter's tests
+(`test/fixtures/mercado-pago/`). Where they settle an item below, it says so.
+
+Seen working: subscribing with a `start_date` 30 days ahead and with none, the
+first charge, a renewal (one-day interval), a refused card change, cancelling
+and its paid period, and the signature on `payment`,
+`subscription_authorized_payment` and `subscription_preapproval`.
+
+Not observed:
+
+- **Anything after a refused renewal**, which the sandbox can't produce (see
+  above): which topics it fires, retries, `next_payment_date` and
+  `summarized.last_charged_date` on a refusal, the overdue charge after a card
+  change, and resuming a paused Subscription.
+- **A monthly renewal**: one is due on 2027-01-01.
+- **A `start_date` more than 30 days ahead**, and a charge on the Trial-end day
+  itself.
+- **A payer email** other than the test buyer's; `X-Idempotency-Key`; the
+  search by `payer_email`; the legacy `?id=` notification;
+  `topic_chargebacks_wh`; subscribing while Suspended; cancelling a Tenant;
+  production.
+
+Differences, each with its issue:
+[#339](https://github.com/danielluis07/clickstudio-bots/issues/339) (an
+authorized payment isn't readable at first),
+[#340](https://github.com/danielluis07/clickstudio-bots/issues/340) (a near
+`start_date` is charged at once) and
+[#345](https://github.com/danielluis07/clickstudio-bots/issues/345) (the
+search order).
 
 ### What Mercado Pago's docs do and don't settle
 
@@ -688,22 +735,26 @@ Checked on 2026-11-26 against the developer docs, the API reference and the
 Node SDK's source:
 
 - **Signature format**: settled, as above.
-- **Card check**: Mercado Pago charges a minimum amount to validate the card
-  and refunds it. The docs give no figure. That payment is ignored because it
-  is below the Plan's amount.
-- **`start_date` up to 30 days ahead**: the docs give no limit and don't say
-  what a future `start_date` does to the first charge. Without one, the first
-  installment is charged about an hour after the Subscription is created.
-  Confirm in the sandbox that a Trial-end `start_date` (up to 30 days, or more
-  after an extension) is accepted and charges on that day.
-- **Which payment belongs to a Subscription**: the documented path is
-  `subscription_authorized_payment` → `GET /authorized_payments/{id}`, which
-  names the `preapproval_id`. For bare `payment` notifications the adapter
-  reads `point_of_interaction.transaction_data.subscription_id` (or
-  `metadata.preapproval_id`), which isn't in the payments reference. Confirm
-  it against a real test charge.
-- **Sandbox payer email**: the docs don't say whether it must belong to a
-  test user. If the sandbox refuses the owner's email, use the test buyer's.
+- **Card check**: **observed**: R$ 0,00 (`operation_type: card_validation`),
+  seen once, when the first charge waited for a `start_date`, and not when it
+  was charged at once. It is
+  ignored because it is below the Plan's amount.
+- **`start_date`**: **observed**: 30 days ahead is accepted and becomes
+  `auto_recurring.free_trial`; `next_payment_date` keeps the day but takes the
+  creation's time of day. Without one, the first installment is charged
+  within seconds, not after an hour. Only minutes ahead, it is charged at once
+  ([#340](https://github.com/danielluis07/clickstudio-bots/issues/340)). More
+  than 30 days ahead, and the charge on the day itself, weren't observed.
+- **Which payment belongs to a Subscription**: **observed**:
+  `GET /authorized_payments/{id}` names the `preapproval_id`, but answers 404
+  for about a minute after the charge
+  ([#339](https://github.com/danielluis07/clickstudio-bots/issues/339)). A
+  renewal's payment has `metadata.preapproval_id` (`operation_type:
+  recurring_payment`); the first charge's has neither field (`regular_payment`)
+  and is matched by `external_reference`. `point_of_interaction` was null on
+  both.
+- **Sandbox payer email**: **observed**: the test buyer's is accepted. Every
+  `preapproval` answer returns `payer_email` empty, even when one was sent.
 
 Checked on 2026-11-27, for the Grace period and reconciliation:
 
@@ -729,12 +780,14 @@ Checked on 2026-11-27, for the Grace period and reconciliation:
   through `subscription_authorized_payment`. Confirm it in the sandbox with
   a renewal charge that is refused.
 - **`summarized.semaphore`**: only the value `green` appears, with no
-  meanings, so it isn't used.
+  meanings, so it isn't used. **Observed**: `null` before any charge, `green`
+  after a successful one.
 - **Invoice search order**: `GET /authorized_payments/search` takes
   `preapproval_id` but documents no sort. The adapter picks the newest by
   `date_created`, and when there is more than one page it reads the last page
-  (`offset`, `limit`), assuming the oldest come first. Confirm this on a
-  Subscription with many charges.
+  (`offset`, `limit`), assuming the oldest come first. **Observed**: newest
+  first, 12 per page, so past 12 charges that page holds the oldest
+  ([#345](https://github.com/danielluis07/clickstudio-bots/issues/345)).
 
 Checked on 2026-11-27, for changing the card:
 
@@ -743,7 +796,8 @@ Checked on 2026-11-27, for changing the card:
   `payment_method_id`, with no last digits or first digits. The last 4 come
   from the Brick's `AdditionalData`, which `sdk-js`'s
   `docs/bricks/card-payment.md` types as `bin`, `lastFourDigits`,
-  `cardholderName` and `paymentTypeId`. Confirm the live Brick passes it.
+  `cardholderName` and `paymentTypeId`. **Observed**: the live Brick passes
+  `lastFourDigits`.
 - **The overdue charge after a card change**: not documented, neither an
   immediate charge nor a retry schedule. Confirm in the sandbox that a
   refused renewal is retried on the new card, and how soon.
@@ -767,10 +821,11 @@ Node SDK's source. None of it was tried in the sandbox:
   it doesn't, every open attempt reads the whole account on every sweep.
 - **How soon the search finds a new one**: not documented. Hence the three days.
 - **`external_reference` length and characters**: "free text", with no limit
-  given. Confirm that 61 characters are accepted and returned whole, and copied
+  given. **Observed**: 61 characters are accepted, returned whole, and copied
   to the payments.
 - **Status spelling**: the search reference says `canceled`, everything else
   `cancelled`. The status is always read from `GET /preapproval/{id}`.
+  **Observed**: `GET` and `PUT /preapproval/{id}` both say `cancelled`.
 - **A notification about another application's `preapproval`**: the answer to
   `GET /preapproval/{id}` for one our token can't read isn't documented. A 400, 403 or
   404 for a payment's or a charge's `preapproval` is ignored, unless the payment

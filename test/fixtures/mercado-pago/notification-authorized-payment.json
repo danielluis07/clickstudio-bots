@@ -1,0 +1,12 @@
+{
+  "action": "created",
+  "application_id": 1000000003,
+  "data": {
+    "id": "7034500955"
+  },
+  "date": "2026-12-01T17:51:46Z",
+  "entity": "authorized_payment",
+  "id": 48522910687606680,
+  "type": "subscription_authorized_payment",
+  "version": 0
+}

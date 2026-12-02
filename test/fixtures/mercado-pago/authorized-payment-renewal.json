@@ -1,0 +1,21 @@
+{
+  "preapproval_id": "ede239214b3249d593f5b7f4424d6f29",
+  "id": 7034551907,
+  "type": "recurring",
+  "status": "processed",
+  "date_created": "2026-12-02T14:02:59.000-04:00",
+  "last_modified": "2026-12-02T14:03:05.000-04:00",
+  "transaction_amount": 99.9,
+  "currency_id": "BRL",
+  "reason": "ClickStudio Bots: plano mensal",
+  "external_reference": "019a0871-5e00-7000-8000-000000000001_0123456789abcdef01234567",
+  "payment": {
+    "id": 192934551946,
+    "status": "approved",
+    "status_detail": "accredited"
+  },
+  "retry_attempt": 1,
+  "expire_date": "2026-12-03T14:02:59.000-04:00",
+  "debit_date": "2026-12-02T14:02:59.000-04:00",
+  "payment_method_id": "card"
+}

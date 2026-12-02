@@ -74,7 +74,8 @@ const paymentSchema = z.object({
   date_last_updated: z.string().nullish(),
   external_reference: z.string().nullish(),
   // Where Mercado Pago names the preapproval a charge belongs to. Not in the
-  // payments reference: confirm against a real subscription charge.
+  // payments reference. In the sandbox a renewal had `metadata.preapproval_id`;
+  // the first charge had neither, and is matched by `external_reference`.
   point_of_interaction: z
     .object({
       transaction_data: z.object({ subscription_id: z.string().nullish() }).nullish(),
@@ -354,7 +355,8 @@ export const createMercadoPagoGateway = ({
     // the newest is picked by `date_created`. When there is more than one
     // page, the last page is read instead (`offset`/`limit`, as Mercado
     // Pago's other searches take them), assuming the oldest come first.
-    // Confirm the order against a real Subscription with many charges.
+    // In the sandbox they came newest first, which breaks this past one page
+    // (#345).
     async fetchLatestAuthorizedPayment(subscriptionId: string, beforeRequest?: () => void) {
       const path = `/authorized_payments/search?${new URLSearchParams({
         preapproval_id: resourceId(subscriptionId),
