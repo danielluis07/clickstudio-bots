@@ -61,7 +61,7 @@ test("an owner on Trial is told when the first charge happens", async () => {
   const owner = await seedMember("owner");
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
-    message: "A primeira cobrança será em 31/12/2026, quando o teste termina.",
+    message: "A primeira cobrança será em 01/01/2027, depois que o teste termina.",
   });
 });
 
@@ -85,7 +85,7 @@ test("an owner who tries again is told the first attempt's Subscription was kept
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
     message:
-      'Sua tentativa anterior já tinha criado a assinatura, então ela foi mantida com o cartão daquela tentativa. A próxima cobrança será em 31/12/2026. Para usar outro cartão, escolha "Alterar cartão".',
+      'Sua tentativa anterior já tinha criado a assinatura, então ela foi mantida com o cartão daquela tentativa. A próxima cobrança será em 01/01/2027. Para usar outro cartão, escolha "Alterar cartão".',
   });
 });
 
@@ -245,21 +245,21 @@ test("an owner who cancels is told the date the Bot stops, and subscribing again
   expect(await cancelAs(owner)()).toEqual({
     status: "success",
     message:
-      "Assinatura cancelada. O Mercado Pago não cobra mais o cartão, e o Bot continua respondendo até 31/12/2026.",
+      "Assinatura cancelada. O Mercado Pago não cobra mais o cartão, e o Bot continua respondendo até 01/01/2027.",
   });
 });
 
-test("subscribing again within the month already paid for says the first charge waits for its end", async () => {
+test("subscribing again within the month already paid for says the first charge waits until after it ends", async () => {
   const owner = await seedMember("owner");
   await actionAs(owner)(card);
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   gateway.runCharges();
   clock.advance(10 * day);
   await cancelAs(owner)();
 
   expect(await actionAs(owner)(card)).toEqual({
     status: "success",
-    message: "A primeira cobrança será em 31/01/2027, quando termina o mês já pago.",
+    message: "A primeira cobrança será em 02/02/2027, depois que termina o mês já pago.",
   });
 });
 

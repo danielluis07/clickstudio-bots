@@ -50,13 +50,13 @@ const seedMember = async (
 const charge = (id: string, status: "approved" | "rejected") =>
   recordTestCharge({ gateway, clock }, id, status);
 
-// An owner who subscribed during the Trial, now at the Trial end: the day of
-// the first monthly charge (2026-12-31T12:00Z).
+// An owner who subscribed during the Trial, now on the day of the first
+// monthly charge (2027-01-01T12:00Z), a day after the Trial end.
 const subscribedAtTrialEnd = async () => {
   const owner = await seedMember("owner");
   await billing().launch();
   await billing().subscribe(owner, card);
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   return owner;
 };
 
@@ -142,7 +142,7 @@ test("a refused charge emails every owner at once, and only once when the webhoo
   await refusedCharge();
   expect(recipients()).toEqual(["owner-user@sorriso.example", "second-owner@sorriso.example"]);
   expect(mailer.sent[0]!.subject).toBe("A cobrança de Clínica & Cia foi recusada");
-  expect(mailer.sent[0]!.text).toContain("até 7 de janeiro de 2027 às 09:00");
+  expect(mailer.sent[0]!.text).toContain("até 8 de janeiro de 2027 às 09:00");
   expect(mailer.sent[0]!.text).toContain("https://bots.example.com/painel/assinatura");
 
   await billing().receiveNotification({ type: "payment", id: "refused" });

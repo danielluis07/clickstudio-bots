@@ -104,7 +104,7 @@ export const createSubscribeAction =
     if (result.firstChargeAt)
       return {
         status: "success",
-        message: `A primeira cobrança será em ${formatDate(result.firstChargeAt)}, ${result.afterPaidMonth ? "quando termina o mês já pago" : "quando o teste termina"}.`,
+        message: `A primeira cobrança será em ${formatDate(result.firstChargeAt)}, ${result.afterPaidMonth ? "depois que termina o mês já pago" : "depois que o teste termina"}.`,
       };
     return {
       status: "success",

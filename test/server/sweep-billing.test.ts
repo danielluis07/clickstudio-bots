@@ -105,7 +105,7 @@ const seedDue = async (count: number) => {
     await billing().launch();
     await billing().subscribe(owner, card(owner));
   }
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   return tenants;
 };
 

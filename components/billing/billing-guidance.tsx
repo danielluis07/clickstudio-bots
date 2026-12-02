@@ -26,7 +26,7 @@ export function BillingGuidance({ checkout }: { checkout: BillingCheckout }) {
     text =
       "O Mercado Pago ainda não confirmou esta assinatura. Esta página mostra a situação assim que ele avisar.";
   } else if (trialEndsAt) {
-    text = `Assine agora e continue usando sem interrupção: a primeira cobrança só acontece em ${formatDate(trialEndsAt)}, quando o teste termina.`;
+    text = `Assine agora e continue usando sem interrupção: a primeira cobrança só acontece depois de ${formatDate(trialEndsAt)}, quando o teste termina.`;
   } else {
     text = "A cobrança está desligada neste ambiente. Uma assinatura feita aqui é cobrada na hora.";
   }

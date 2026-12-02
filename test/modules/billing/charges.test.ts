@@ -26,13 +26,13 @@ const seedMember = async (
   return seed(db, { tenantId, role, userId, name: role });
 };
 
-// An owner who subscribed during the Trial, now at the Trial end: the day of
-// the first monthly charge (2026-12-31T12:00Z).
+// An owner who subscribed during the Trial, now on the day of the first
+// monthly charge (2027-01-01T12:00Z), a day after the Trial end.
 const subscribedOwner = async () => {
   const owner = await seedMember("tenant", "owner");
   await billing().launch();
   await billing().subscribe(owner, card);
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   return owner;
 };
 
@@ -66,7 +66,7 @@ test("an owner sees a charge Mercado Pago reports, with its date, amount and sta
         id: "payment-1",
         status: "approved",
         amountCents: 9990,
-        chargedAt: new Date("2026-12-31T12:00:00Z"),
+        chargedAt: new Date("2027-01-01T12:00:00Z"),
       },
     ],
   });
@@ -159,13 +159,13 @@ test("a refused charge that is later approved shows both attempts, newest first"
         id: "retry",
         status: "approved",
         amountCents: 9990,
-        chargedAt: new Date("2027-01-02T12:00:00Z"),
+        chargedAt: new Date("2027-01-03T12:00:00Z"),
       },
       {
         id: "refused",
         status: "rejected",
         amountCents: 9990,
-        chargedAt: new Date("2026-12-31T12:00:00Z"),
+        chargedAt: new Date("2027-01-01T12:00:00Z"),
       },
     ],
   });

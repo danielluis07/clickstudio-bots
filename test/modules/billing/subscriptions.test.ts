@@ -47,12 +47,12 @@ const seedOtherTenant = async (values: { trialEndsAt?: Date } = {}) => {
 };
 
 // An owner who subscribed during the Trial, now at the Trial end: the day of
-// the first monthly charge (2026-12-31T12:00Z).
+// the first monthly charge (2027-01-01T12:00Z), a day after it.
 const subscribedAtTrialEnd = async () => {
   const owner = await seedMember("owner");
   await billing().launch();
   await billing().subscribe(owner, card);
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   return owner;
 };
 
@@ -71,20 +71,20 @@ beforeEach(async () => {
 
 afterEach(() => closeTestDatabase(db));
 
-test("an owner on Trial subscribes: the Subscription is active and the first charge is on the Trial end", async () => {
+test("an owner on Trial subscribes: the Subscription is active and the first charge is a day after the Trial end", async () => {
   const owner = await seedMember("owner");
   await billing().launch();
   clock.advance(10 * day);
 
   expect(await billing().subscribe(owner, card)).toMatchObject({
     ok: true,
-    firstChargeAt: new Date("2026-12-31T12:00:00Z"),
+    firstChargeAt: new Date("2027-01-01T12:00:00Z"),
   });
   expect(gateway.created).toEqual([
     {
       ...card,
       amountCents: planAmountCents,
-      startDate: new Date("2026-12-31T12:00:00Z"),
+      startDate: new Date("2027-01-01T12:00:00Z"),
       reason: "ClickStudio Bots: plano mensal",
       externalReference: expect.stringMatching(/^tenant_[0-9a-f]{24}$/),
       idempotencyKey: expect.any(String),
@@ -106,10 +106,10 @@ test("an owner on Trial subscribes: the Subscription is active and the first cha
       status: "authorized",
       payerEmail: "pagamentos@sorriso.example",
       amountCents: 9990,
-      nextChargeAt: new Date("2026-12-31T12:00:00Z"),
+      nextChargeAt: new Date("2027-01-01T12:00:00Z"),
       graceEndsAt: null,
       paidUntil: null,
-      botActiveUntil: new Date("2026-12-31T12:00:00Z"),
+      botActiveUntil: new Date("2027-01-01T12:00:00Z"),
       card: { brand: "visa", lastFour: null },
     },
   });
@@ -467,12 +467,12 @@ test("the sweep fetches only Subscriptions with a charge due or a Grace period",
   expect(fetched).toEqual([]);
 
   // Charged, the next charge is a month away.
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   await billing().sweep();
   expect(fetched).toEqual(["preapproval-1"]);
   gateway.subscriptions.set("preapproval-1", {
     ...gateway.subscriptions.get("preapproval-1")!,
-    nextChargeAt: new Date("2027-01-31T12:00:00Z"),
+    nextChargeAt: new Date("2027-02-01T12:00:00Z"),
     lastCharge: { at: clock.now(), amountCents: planAmountCents },
     modifiedAt: clock.now(),
   });
@@ -595,7 +595,7 @@ test("with Mercado Pago failing, the sweep stops at the first failure and starts
   await billing().launch();
   await billing().subscribe(owner, card);
   await billing().subscribe(other, card);
-  clock.advance(30 * day);
+  clock.advance(31 * day);
   const fetched: string[] = [];
   const fetchSubscription = gateway.fetchSubscription;
   gateway.fetchSubscription = async (id) => {
@@ -862,8 +862,8 @@ test("a Tenant with an active Subscription has no Trial to extend", async () => 
   ).toEqual({ ok: false, error: "subscribed" });
 });
 
-// An owner whose first monthly charge went through on the Trial end: paid up
-// to 2027-01-31T12:00Z.
+// An owner whose first monthly charge went through a day after the Trial end:
+// paid up to 2027-02-01T12:00Z.
 const paidForJanuary = async () => {
   const owner = await subscribedAtTrialEnd();
   expect(gateway.runCharges()).toEqual(["preapproval-1"]);
@@ -880,7 +880,7 @@ test("an owner cancels: Mercado Pago never charges again, and the Bot stops at t
 
   expect(await billing().cancelSubscription(owner)).toEqual({
     ok: true,
-    endsAt: new Date("2027-01-31T12:00:00Z"),
+    endsAt: new Date("2027-02-01T12:00:00Z"),
   });
   expect(gateway.updates).toEqual([{ id: "preapproval-1", change: { status: "cancelled" } }]);
   expect(await billing().checkout(owner)).toMatchObject({
@@ -890,11 +890,11 @@ test("an owner cancels: Mercado Pago never charges again, and the Bot stops at t
     subscription: {
       active: false,
       status: "cancelled",
-      paidUntil: new Date("2027-01-31T12:00:00Z"),
+      paidUntil: new Date("2027-02-01T12:00:00Z"),
     },
   });
 
-  clock.set(new Date(new Date("2027-01-31T12:00:00Z").getTime() - 1));
+  clock.set(new Date(new Date("2027-02-01T12:00:00Z").getTime() - 1));
   await billing().sweep();
   expect(await suspended(owner)).toBe(false);
 
@@ -905,7 +905,7 @@ test("an owner cancels: Mercado Pago never charges again, and the Bot stops at t
   expect(gateway.runCharges()).toEqual([]);
 });
 
-test("subscribing again before the paid month ends charges only when it ends", async () => {
+test("subscribing again before the paid month ends charges only after it ends", async () => {
   const owner = await paidForJanuary();
   clock.advance(10 * day);
   await billing().cancelSubscription(owner);
@@ -913,21 +913,60 @@ test("subscribing again before the paid month ends charges only when it ends", a
 
   expect(await billing().subscribe(owner, card)).toMatchObject({
     ok: true,
-    firstChargeAt: new Date("2027-01-31T12:00:00Z"),
+    firstChargeAt: new Date("2027-02-02T12:00:00Z"),
   });
-  expect(gateway.created[1].startDate).toEqual(new Date("2027-01-31T12:00:00Z"));
+  expect(gateway.created[1].startDate).toEqual(new Date("2027-02-02T12:00:00Z"));
   expect(await billing().checkout(owner)).toMatchObject({
     subscription: { active: true, paidUntil: null },
   });
   expect(gateway.runCharges()).toEqual([]);
 
-  clock.set(new Date("2027-01-31T12:00:00Z"));
+  clock.set(new Date("2027-02-01T12:00:00Z"));
+  await billing().sweep();
+  expect(await suspended(owner)).toBe(false);
+  expect(gateway.runCharges()).toEqual([]);
+
+  clock.set(new Date("2027-02-02T12:00:00Z"));
   expect(gateway.runCharges()).toEqual(["preapproval-2"]);
   await billing().sweep();
   expect(await suspended(owner)).toBe(false);
 });
 
-test("cancelling during the Trial keeps the Bot until the Trial ends, and is never charged", async () => {
+test("the first charge date is the one Mercado Pago answers, at the time of day it chose", async () => {
+  const owner = await seedMember("owner");
+  await billing().launch();
+  const startDate = new Date("2027-01-01T12:00:00Z");
+  const answered = new Date("2027-01-01T16:30:00Z");
+  const { createSubscription } = gateway;
+  gateway.createSubscription = async (subscription) => {
+    const created = await createSubscription(subscription);
+    if (created.ok) created.subscription.nextChargeAt = answered;
+    return created;
+  };
+
+  expect(await billing().subscribe(owner, card)).toMatchObject({
+    ok: true,
+    firstChargeAt: answered,
+  });
+  expect(gateway.created[0].startDate).toEqual(startDate);
+});
+
+for (const reported of [true, false])
+  test(`a start date that Mercado Pago charges at once anyway is confirmed as charged now (charge ${reported ? "in" : "not yet in"} the answer)`, async () => {
+    const owner = await paidForJanuary();
+    await billing().cancelSubscription(owner);
+    clock.set(new Date("2027-02-01T11:50:00Z"));
+    gateway.chargeNextAtOnce({ reported });
+
+    expect(await billing().subscribe(owner, card)).toMatchObject({
+      ok: true,
+      firstChargeAt: null,
+      afterPaidMonth: false,
+    });
+    expect(gateway.created[1].startDate).toEqual(new Date("2027-02-02T12:00:00Z"));
+  });
+
+test("cancelling during the Trial keeps the Bot until the first charge would have been, and is never charged", async () => {
   const owner = await seedMember("owner");
   await billing().launch();
   await billing().subscribe(owner, card);
@@ -935,9 +974,9 @@ test("cancelling during the Trial keeps the Bot until the Trial ends, and is nev
 
   expect(await billing().cancelSubscription(owner)).toEqual({
     ok: true,
-    endsAt: new Date("2026-12-31T12:00:00Z"),
+    endsAt: new Date("2027-01-01T12:00:00Z"),
   });
-  clock.advance(20 * day);
+  clock.advance(21 * day);
   expect(gateway.runCharges()).toEqual([]);
   await billing().sweep();
   expect(await suspended(owner)).toBe(true);
@@ -951,7 +990,7 @@ test("cancelling with a charge overdue keeps the Bot only until the Grace period
 
   expect(await billing().cancelSubscription(owner)).toEqual({
     ok: true,
-    endsAt: new Date("2027-01-07T12:00:00Z"),
+    endsAt: new Date("2027-01-08T12:00:00Z"),
   });
   expect(await billing().checkout(owner)).toMatchObject({
     subscription: { paidUntil: null },
@@ -969,7 +1008,7 @@ test("a charge whose notification was lost still counts as paid when the owner c
 
   expect(await billing().cancelSubscription(owner)).toEqual({
     ok: true,
-    endsAt: new Date("2027-01-31T12:00:00Z"),
+    endsAt: new Date("2027-02-01T12:00:00Z"),
   });
 });
 
