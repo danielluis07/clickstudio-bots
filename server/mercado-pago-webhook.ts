@@ -1,19 +1,40 @@
 import { z } from "zod";
 import type { Billing } from "@/modules/billing";
-import { reportError, type Diagnostics } from "@/platform/diagnostics";
-import { isMercadoPagoResourceId, verifyMercadoPagoSignature } from "@/platform/mercado-pago";
+import { systemClock, type Clock } from "@/platform/clock";
+import { logError, reportError, type Diagnostics } from "@/platform/diagnostics";
+import {
+  isMercadoPagoResourceId,
+  MercadoPagoRequestError,
+  verifyMercadoPagoSignature,
+} from "@/platform/mercado-pago";
 import { emptyResponse as empty, parseJson } from "@/server/http";
 
 // Only what routing needs; the resource itself is fetched from Mercado Pago.
 const notificationSchema = z
   .object({
     type: z.string().optional().catch(undefined),
+    // When the event happened; a retry is expected to resend it unchanged.
+    date: z.iso.datetime({ offset: true }).optional().catch(undefined),
     data: z
       .object({ id: z.union([z.string(), z.number()]).optional() })
       .optional()
       .catch(undefined),
   })
   .catch({});
+
+// An authorized payment answers 404 until about a minute after its charge
+// (#339), so its first notifications fail. They still answer 500, so Mercado
+// Pago sends them again, but are only logged while the event is younger than
+// this. One still unreadable after it is reported. Without a `date` it is
+// reported at once.
+const notReadyFor = 60 * 60 * 1000;
+
+const isNotReadyYet = (type: string, error: unknown, date: string | undefined, now: Date) =>
+  type === "subscription_authorized_payment" &&
+  error instanceof MercadoPagoRequestError &&
+  error.httpStatus === 404 &&
+  date !== undefined &&
+  now.getTime() - Date.parse(date) < notReadyFor;
 
 // Mercado Pago's webhooks for `subscription_preapproval`,
 // `subscription_authorized_payment` and `payment` (ADR 0012). The signed id
@@ -25,10 +46,12 @@ export const createMercadoPagoWebhookRoute = ({
   billing,
   secret,
   diagnostics,
+  clock = systemClock,
 }: {
   billing: Pick<Billing, "receiveNotification"> | null;
   secret: string | null;
   diagnostics?: Diagnostics;
+  clock?: Clock;
 }) => ({
   async POST(request: Request) {
     if (!billing || !secret) return empty(503);
@@ -52,7 +75,9 @@ export const createMercadoPagoWebhookRoute = ({
       await billing.receiveNotification({ type, id });
       return empty(200);
     } catch (error) {
-      await reportError(diagnostics, "billing_notification_failed", error);
+      if (isNotReadyYet(type, error, body.date, clock.now()))
+        logError("billing_notification_failed", error, {}, diagnostics?.log);
+      else await reportError(diagnostics, "billing_notification_failed", error);
       return empty(500);
     }
   },
