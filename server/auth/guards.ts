@@ -1,10 +1,11 @@
+import { getSessionCookie } from "better-auth/cookies";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db";
 import { resolveTenantScope } from "@/modules/tenancy";
 import { auth } from "@/server/auth/auth";
-import { safeReturnPath, signInPath } from "@/server/auth/redirects";
+import { returnPathHeader, safeReturnPath, signedOutPath } from "@/server/auth/redirects";
 
 // The authoritative checks behind `proxy.ts`, which only looks for a cookie.
 // Call one at the top of every protected page (its segment needs a
@@ -18,7 +19,14 @@ export const getCurrentSession = cache(async () =>
 
 export const requireAuth = async () => {
   const session = await getCurrentSession();
-  if (!session) redirect(signInPath);
+  if (!session) {
+    const requestHeaders = await headers();
+    redirect(
+      signedOutPath(requestHeaders.get(returnPathHeader), {
+        hasSessionCookie: getSessionCookie(requestHeaders) !== null,
+      }),
+    );
+  }
   return session;
 };
 

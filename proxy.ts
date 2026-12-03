@@ -1,6 +1,6 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
-import { returnToParam, signInPath } from "@/server/auth/redirects";
+import { requestedPath, returnPathHeader, signedOutPath } from "@/server/auth/redirects";
 
 /**
  * Cheap cookie presence check so signed-out visitors are redirected before a
@@ -9,10 +9,16 @@ import { returnToParam, signInPath } from "@/server/auth/redirects";
  * Action still calls a guard from `@/server/auth/guards`. See ADR 0004.
  */
 export function proxy(request: NextRequest) {
-  if (getSessionCookie(request)) return NextResponse.next();
+  const returnTo = requestedPath(request.nextUrl);
 
-  const signInUrl = new URL(signInPath, request.url);
-  signInUrl.searchParams.set(returnToParam, request.nextUrl.pathname + request.nextUrl.search);
+  if (getSessionCookie(request)) {
+    // Overwritten on every request, so a client cannot choose it here.
+    const headers = new Headers(request.headers);
+    headers.set(returnPathHeader, returnTo);
+    return NextResponse.next({ request: { headers } });
+  }
+
+  const signInUrl = new URL(signedOutPath(returnTo, { hasSessionCookie: false }), request.url);
   return NextResponse.redirect(signInUrl);
 }
 
