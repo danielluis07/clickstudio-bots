@@ -268,7 +268,11 @@ are Contacts, so the rest of the app's contacts are not stored and no Contact
 is created or duplicated. Meta sends the initial contacts before history, so a
 person first seen in imported history gets an app name only from a later app
 edit. Only a change newer than the applied one counts, so out-of-order events
-end at the latest. The inbox shows the name a Member gave
+end at the latest. Meta documents the contact's `metadata.timestamp` in
+seconds, but real events also carry 13 digits, read as milliseconds
+([#321](https://github.com/danielluis07/clickstudio-bots/issues/321)); events
+in either unit order against each other, and contact deletion reads both. A
+timestamp in neither unit settles the event as `unsupported_event`. The inbox shows the name a Member gave
 in the dashboard first, then the app name, then the WhatsApp profile name; sync
 never overwrites the dashboard name.
 
