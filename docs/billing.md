@@ -430,7 +430,8 @@ so leave it unresolved and look again until the Tenant is gone.
    - an `approved` payment, found through its authorized payment. That can
      be read only about a minute after the charge, so its first
      notifications fail and are sent again
-     ([#339](https://github.com/danielluis07/clickstudio-bots/issues/339));
+     ([#339](https://github.com/danielluis07/clickstudio-bots/issues/339),
+     see below);
    - an `approved` payment linked to the Subscription
      (`point_of_interaction.transaction_data.subscription_id` or
      `metadata.preapproval_id`), or else through its `external_reference`
@@ -448,6 +449,18 @@ so leave it unresolved and look again until the Tenant is gone.
 Anything but 200 makes Mercado Pago retry (every 15 minutes, then less
 often), so a failed fetch answers 500 and is reported as
 `billing_notification_failed`. Unconfigured, the route answers 503.
+
+One failure is expected and only logged: a `subscription_authorized_payment`
+whose `GET /authorized_payments/{id}` answers 404 while the notification's
+`date` is less than an hour old. In the sandbox an authorized payment became
+readable 45 to 50 seconds after its charge, and every notification before that
+got a 404 ([#339](https://github.com/danielluis07/clickstudio-bots/issues/339)).
+It still answers 500, so Mercado Pago sends it again; it isn't answered 200,
+since a renewal may be known only through this topic. A 404 an hour or more
+after the event, or on a notification without a `date`, is reported. The
+charge is found meanwhile through the `payment` notification and, if that is
+lost too, through the sweep's `GET /authorized_payments/search`, which lists
+it.
 
 ## Payment history
 

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
+import { MercadoPagoRequestError } from "@/platform/mercado-pago";
 import { createMercadoPagoWebhookRoute } from "@/server/mercado-pago-webhook";
 import { createTestDiagnostics } from "@/test/support/diagnostics";
 
@@ -13,18 +14,19 @@ const sign = (dataId: string | null, requestId = "request-1", ts = "1764590400")
   return `ts=${ts},v1=${createHmac("sha256", secret).update(manifest).digest("hex")}`;
 };
 
-const setup = (fail = false) => {
+const setup = (failure: unknown = null, now = new Date("2026-12-01T17:51:47Z")) => {
   const received: { type: string; id: string }[] = [];
   const diagnostics = createTestDiagnostics();
   const route = createMercadoPagoWebhookRoute({
     billing: {
       async receiveNotification(notification) {
-        if (fail) throw new Error("Mercado Pago unavailable");
+        if (failure) throw failure;
         received.push(notification);
       },
     },
     secret,
     diagnostics,
+    clock: { now: () => now },
   });
   return { route, received, diagnostics };
 };
@@ -103,13 +105,72 @@ test("a signed notification without a resource is acknowledged and ignored", asy
 });
 
 test("a failure answers 500 so Mercado Pago retries, and is reported", async () => {
-  const { route, diagnostics } = setup(true);
+  const { route, diagnostics } = setup(new Error("Mercado Pago unavailable"));
   const response = await notify(route, {
     query: "?data.id=123456&type=payment",
     signature: sign("123456"),
   });
   expect(response.status).toBe(500);
   expect(diagnostics.alerts.map(({ kind }) => kind)).toEqual(["billing_notification_failed"]);
+});
+
+const recordedNotification = (name: string) =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../fixtures/mercado-pago/notification-${name}.json`, import.meta.url),
+      "utf8",
+    ),
+  ) as { type: string; date: string; data: { id: string } };
+
+const notFound = new MercadoPagoRequestError(404);
+
+test("an authorized payment not readable yet is retried without an alert (#339)", async () => {
+  const body = recordedNotification("authorized-payment");
+  const deliver = (route: ReturnType<typeof createMercadoPagoWebhookRoute>, sent = body) =>
+    notify(route, {
+      query: `?data.id=${sent.data.id}&type=${sent.type}`,
+      body: sent,
+      signature: sign(sent.data.id),
+    });
+
+  // A second after its charge, as recorded: logged, and sent again.
+  const fresh = setup(notFound);
+  expect((await deliver(fresh.route)).status).toBe(500);
+  expect(fresh.diagnostics.alerts).toEqual([]);
+  expect(fresh.diagnostics.logs).toMatchObject([
+    { kind: "billing_notification_failed", providerStatus: 404 },
+  ]);
+
+  // Still unreadable an hour after its charge: reported.
+  const stale = setup(notFound, new Date("2026-12-01T18:51:46Z"));
+  expect((await deliver(stale.route)).status).toBe(500);
+  expect(stale.diagnostics.alerts).toMatchObject([
+    { kind: "billing_notification_failed", providerStatus: 404 },
+  ]);
+
+  // Without a date its age is unknown: reported.
+  const undated = setup(notFound);
+  const withoutDate = { ...body, date: undefined } as unknown as typeof body;
+  expect((await deliver(undated.route, withoutDate)).status).toBe(500);
+  expect(undated.diagnostics.alerts).toHaveLength(1);
+});
+
+test("a 404 on another topic, or another failure of an authorized payment, is reported", async () => {
+  for (const [failure, name] of [
+    [notFound, "payment"],
+    [notFound, "preapproval"],
+    [new MercadoPagoRequestError(500), "authorized-payment"],
+  ] as const) {
+    const { route, diagnostics } = setup(failure);
+    const body = recordedNotification(name);
+    const response = await notify(route, {
+      query: `?data.id=${body.data.id}&type=${body.type}`,
+      body: { ...body, date: "2026-12-01T17:51:46Z" },
+      signature: sign(body.data.id),
+    });
+    expect(response.status).toBe(500);
+    expect(diagnostics.alerts.map(({ kind }) => kind)).toEqual(["billing_notification_failed"]);
+  }
 });
 
 test("without Mercado Pago configured, notifications are refused", async () => {
@@ -121,12 +182,7 @@ test("without Mercado Pago configured, notifications are refused", async () => {
 test("Mercado Pago's recorded notifications reach billing by their type and id", async () => {
   const { route, received } = setup();
   for (const name of ["payment", "authorized-payment", "preapproval"]) {
-    const body = JSON.parse(
-      readFileSync(
-        new URL(`../fixtures/mercado-pago/notification-${name}.json`, import.meta.url),
-        "utf8",
-      ),
-    ) as { type: string; data: { id: string } };
+    const body = recordedNotification(name);
     const response = await notify(route, {
       query: `?data.id=${body.data.id}&type=${body.type}`,
       body,
