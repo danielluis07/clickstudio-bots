@@ -838,10 +838,11 @@ Checked on 2026-11-27, for the Grace period and reconciliation:
   meanings, so it isn't used. **Observed**: `null` before any charge, `green`
   after a successful one.
 - **Invoice search order**: `GET /authorized_payments/search` takes
-  `preapproval_id` but documents no sort. The adapter picks the newest by
-  `date_created`, and when there is more than one page it reads the last page
-  (`offset`, `limit`), assuming the oldest come first. **Observed**: newest
-  first, 12 per page, so past 12 charges that page holds the oldest
+  `preapproval_id` but documents no sort. **Observed** on 2026-12-02: newest
+  first, 12 per page (`paging.limit: 12`). Since that isn't promised, the
+  adapter reads the first page and, when there is more than one, the last
+  (`offset`, `limit`), and picks the newest by `date_created` across both.
+  Either order puts the newest on one of them, in at most two calls
   ([#345](https://github.com/danielluis07/clickstudio-bots/issues/345)).
 
 Checked on 2026-11-27, for changing the card:

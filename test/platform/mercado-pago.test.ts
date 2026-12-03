@@ -380,42 +380,44 @@ describe("Mercado Pago gateway", () => {
     expect(requests[0].url).toBe("https://api.mercadopago.com/authorized_payments/6114264375");
   });
 
-  test("finds a Subscription's most recent authorized payment, past the first page", async () => {
-    const invoice = (id: number, created: string, paymentId: number | null) => ({
-      id,
+  // 25 monthly charges, paged 12 at a time as the sandbox answered. Charge n
+  // was created in month n and settled by payment 100 + n.
+  const searchAnswering = (order: "newest first" | "oldest first") => {
+    const charges = Array.from({ length: 25 }, (_, index) => ({
+      id: index + 1,
       type: "scheduled",
       preapproval_id: preapproval.id,
-      date_created: created,
-      payment: paymentId ? { id: paymentId, status: "rejected" } : null,
-    });
-    const { gateway, requests } = gatewayAnswering((request) => {
+      date_created: new Date(Date.UTC(2025, index, 1, 15)).toISOString(),
+      payment: { id: 101 + index, status: "rejected" },
+    }));
+    const listed = order === "newest first" ? charges.toReversed() : charges;
+    return gatewayAnswering((request) => {
       const url = new URL(request.url);
       if (url.searchParams.get("preapproval_id") === "none")
-        return Response.json({ paging: { offset: 0, limit: 20, total: 0 }, results: [] });
-      return url.searchParams.get("offset") === "5"
-        ? Response.json({
-            paging: { offset: 5, limit: 20, total: 25 },
-            results: [
-              invoice(25, "2027-01-31T12:00:00.000-03:00", 3),
-              invoice(24, "2026-12-31T12:00:00.000-03:00", 2),
-            ],
-          })
-        : Response.json({
-            paging: { offset: 0, limit: 20, total: 25 },
-            results: [invoice(1, "2025-01-31T12:00:00.000-03:00", 1)],
-          });
+        return Response.json({ paging: { offset: 0, limit: 12, total: 0 }, results: [] });
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 12);
+      return Response.json({
+        paging: { offset, limit, total: listed.length },
+        results: listed.slice(offset, offset + limit),
+      });
     });
+  };
 
-    expect(await gateway.fetchLatestAuthorizedPayment(preapproval.id)).toEqual({
-      subscriptionId: preapproval.id,
-      paymentId: "3",
+  for (const order of ["newest first", "oldest first"] as const)
+    test(`finds a Subscription's most recent authorized payment, past the first page, ${order}`, async () => {
+      const { gateway, requests } = searchAnswering(order);
+
+      expect(await gateway.fetchLatestAuthorizedPayment(preapproval.id)).toEqual({
+        subscriptionId: preapproval.id,
+        paymentId: "125",
+      });
+      expect(requests.map(({ url }) => url)).toEqual([
+        `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${preapproval.id}`,
+        `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${preapproval.id}&offset=13&limit=12`,
+      ]);
+      expect(await gateway.fetchLatestAuthorizedPayment("none")).toBeNull();
     });
-    expect(requests.map(({ url }) => url)).toEqual([
-      `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${preapproval.id}`,
-      `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${preapproval.id}&offset=5&limit=20`,
-    ]);
-    expect(await gateway.fetchLatestAuthorizedPayment("none")).toBeNull();
-  });
 
   test("refuses an id that could leave its path", async () => {
     const { gateway, requests } = gatewayAnswering(() => Response.json(preapproval));

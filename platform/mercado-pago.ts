@@ -351,26 +351,27 @@ export const createMercadoPagoGateway = ({
       };
     },
 
-    // `GET /authorized_payments/search?preapproval_id=` documents no sort, so
-    // the newest is picked by `date_created`. When there is more than one
-    // page, the last page is read instead (`offset`/`limit`, as Mercado
-    // Pago's other searches take them), assuming the oldest come first.
-    // In the sandbox they came newest first, which breaks this past one page
-    // (#345).
+    // `GET /authorized_payments/search?preapproval_id=` documents no sort. The
+    // sandbox answered newest first, but that isn't promised, so the newest is
+    // picked by `date_created` across the first page and, when there is more
+    // than one, the last (`offset`/`limit`, as Mercado Pago's other searches
+    // take them). Either order puts it on one of the two (#345).
     async fetchLatestAuthorizedPayment(subscriptionId: string, beforeRequest?: () => void) {
       const path = `/authorized_payments/search?${new URLSearchParams({
         preapproval_id: resourceId(subscriptionId),
       })}`;
       beforeRequest?.();
-      let page = authorizedPaymentSearchSchema.parse(await call("GET", path));
-      const { total, limit } = page.paging;
-      if (total > page.results.length && limit > 0) {
+      const first = authorizedPaymentSearchSchema.parse(await call("GET", path));
+      const charges = [...first.results];
+      const { total, limit } = first.paging;
+      if (total > first.results.length && limit > 0) {
         beforeRequest?.();
-        page = authorizedPaymentSearchSchema.parse(
+        const last = authorizedPaymentSearchSchema.parse(
           await call("GET", `${path}&offset=${Math.max(0, total - limit)}&limit=${limit}`),
         );
+        charges.push(...last.results);
       }
-      const [latest] = page.results.toSorted(
+      const [latest] = charges.toSorted(
         (a, b) => Date.parse(b.date_created) - Date.parse(a.date_created),
       );
       return latest
