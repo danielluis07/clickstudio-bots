@@ -200,17 +200,23 @@ export const recordContactBsuid = async (
 type GivenUp = { address: string; until: Date; taken: boolean };
 
 // Whether the event, or any message of its thread, is from before `until`.
+// Timestamps are seconds; an app contact's may also be 13 digits of
+// milliseconds, as its reader takes them.
 const happenedBy = (until: Date) => sql`exists(
   select 1 from (
-    select ${inboxEvent.payload} #>> '{value,messages,0,timestamp}'
-    union all select ${inboxEvent.payload} #>> '{value,statuses,0,timestamp}'
-    union all select ${inboxEvent.payload} #>> '{value,message_echoes,0,timestamp}'
-    union all select ${inboxEvent.payload} #>> '{value,state_sync,0,metadata,timestamp}'
-    union all select seconds #>> '{}' from jsonb_path_query(
+    select ${inboxEvent.payload} #>> '{value,messages,0,timestamp}', false
+    union all select ${inboxEvent.payload} #>> '{value,statuses,0,timestamp}', false
+    union all select ${inboxEvent.payload} #>> '{value,message_echoes,0,timestamp}', false
+    union all select ${inboxEvent.payload} #>> '{value,state_sync,0,metadata,timestamp}', true
+    union all select seconds #>> '{}', false from jsonb_path_query(
       ${inboxEvent.payload}, '$.value.history[*].threads[*].messages[*].timestamp') seconds
-  ) times(seconds)
-  where case when seconds ~ '^[0-9]{1,12}$'
-    then to_timestamp(seconds::bigint) <= ${until.toISOString()}::timestamptz else false end
+  ) times(stamp, milliseconds)
+  where case
+    when stamp ~ '^[0-9]{1,12}$'
+      then to_timestamp(stamp::bigint) <= ${until.toISOString()}::timestamptz
+    when milliseconds and stamp ~ '^[0-9]{13}$'
+      then to_timestamp(stamp::bigint / 1000.0) <= ${until.toISOString()}::timestamptz
+    else false end
 )`;
 
 // The events an address the Contact gave up makes its own: those received until

@@ -628,6 +628,27 @@ describe("events that arrive late, or about addresses that changed hands", () =>
     expect(await payloads()).not.toContain("segredo");
   });
 
+  test.each([
+    ["seconds", at],
+    ["milliseconds", (minutes: number) => String(clock.now().getTime() + minutes * 60_000)],
+  ])(
+    "2b: deletion erases a late app contact under a BSUID given up, timed in %s",
+    async (_unit, time) => {
+      await deliver(textFrom(phone, bsuid, -10), changedNumber(-5));
+      clock.advance(10 * 60_000);
+      await deliver(
+        contactSyncChange({
+          phoneNumberId,
+          contacts: [{ phone: null, bsuid, fullName: "Nome secreto", timestamp: time(-16) }],
+        }),
+      );
+      expect(await payloads()).toContain("secreto");
+      clock.advance(60_000);
+      await remove((await onlyContact()).id);
+      expect(await payloads()).not.toContain("secreto");
+    },
+  );
+
   test("3: deletion erases an edit filed under a phone the Contact never stored", async () => {
     const edit = (minutes: number) =>
       referencingChange({

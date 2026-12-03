@@ -1160,6 +1160,13 @@ describe("Events the platform does not file", () => {
     ["errors alone", { field: "messages", value: { metadata, errors: [{ code: 131000 }] } }],
     ["history", { field: "history", value: { metadata, history: [{}] } }],
     ["contact sync", contactSyncChange({ phoneNumberId: "300", contacts: [{ phone: "?" }] })],
+    [
+      "a contact sync timed in neither seconds nor milliseconds",
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: "5511988887777", fullName: "Ana", timestamp: "17924976000000" }],
+      }),
+    ],
     ["an account update", { field: "account_update", value: { metadata, event: "NEW" } }],
   ])("%s the platform does not understand raises no alert", async (_name, change) => {
     expect(await deliver(metaDelivery(change))).toMatchObject([

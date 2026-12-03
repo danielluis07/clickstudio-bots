@@ -480,6 +480,56 @@ describe("Contacts sync", () => {
     });
   });
 
+  test("an app contact timed in milliseconds sets the name, and a removal clears it", async () => {
+    await deliverAll([
+      textMessageChange({ phoneNumberId: "300", wamid: "wamid.ANA", from: ana, name: "Aninha" }),
+    ]);
+    await deliverAll([
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, fullName: "Ana Souza", timestamp: "1792497600000" }],
+      }),
+    ]);
+    expect((await conversationsOf(tenantA))[0].contact.appName).toBe("Ana Souza");
+
+    await deliverAll([
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, action: "remove", timestamp: "1792497700000" }],
+      }),
+    ]);
+    expect((await conversationsOf(tenantA))[0].contact.appName).toBeNull();
+  });
+
+  test("app contacts in seconds and in milliseconds end at the latest, in any order", async () => {
+    await deliverAll([
+      textMessageChange({ phoneNumberId: "300", wamid: "wamid.ANA", from: ana, name: "Aninha" }),
+    ]);
+    await deliverAll([
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, fullName: "Ana Souza Lima", timestamp: "1792497600500" }],
+      }),
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, fullName: "Ana Souza", timestamp: "1792497600" }],
+      }),
+    ]);
+    expect((await conversationsOf(tenantA))[0].contact.appName).toBe("Ana Souza Lima");
+
+    await deliverAll([
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, action: "remove", timestamp: "1792497601" }],
+      }),
+      contactSyncChange({
+        phoneNumberId: "300",
+        contacts: [{ phone: ana, fullName: "Ana Antiga", timestamp: "1792497600900" }],
+      }),
+    ]);
+    expect((await conversationsOf(tenantA))[0].contact.appName).toBeNull();
+  });
+
   test("a name a Member gave in the dashboard is never overwritten", async () => {
     await deliverAll([
       textMessageChange({ phoneNumberId: "300", wamid: "wamid.ANA", from: ana, name: "Aninha" }),

@@ -17,6 +17,16 @@ const timestampSchema = z
   .regex(/^\d{1,12}$/)
   .transform((seconds) => new Date(Number(seconds) * 1000));
 
+// Contacts saved in the WhatsApp Business app arrive with seconds, as Meta
+// documents, or with 13 digits, read as milliseconds.
+const appTimestampSchema = z.union([
+  timestampSchema,
+  z
+    .string()
+    .regex(/^\d{13}$/)
+    .transform((milliseconds) => new Date(Number(milliseconds))),
+]);
+
 const textSchema = z.object({ body: z.string() });
 
 // Group chats are outside the product: a message in one names its group.
@@ -415,7 +425,7 @@ const appContactEventSchema = z.object({
             full_name: z.string().optional(),
             first_name: z.string().optional(),
           }),
-          metadata: z.object({ timestamp: timestampSchema }),
+          metadata: z.object({ timestamp: appTimestampSchema }),
         }),
         z.object({
           type: z.literal("contact"),
@@ -425,7 +435,7 @@ const appContactEventSchema = z.object({
             user_id: optionalBsuidSchema,
             username: usernameSchema,
           }),
-          metadata: z.object({ timestamp: timestampSchema }),
+          metadata: z.object({ timestamp: appTimestampSchema }),
         }),
       ]),
     ]),
