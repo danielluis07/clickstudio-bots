@@ -11,6 +11,7 @@ export {
   defaultAlertPreferences,
   type AlertPreferences,
   type MemberAlertPreferences,
+  type MessageAlertLevel,
 } from "@/modules/conversations/alert-preferences";
 export { botLeaseMs } from "@/modules/conversations/bot-lease";
 export {

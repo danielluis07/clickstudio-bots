@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "7840c9ca-b4e7-460d-ad08-cb895583bcde",
+  "prevIds": [
+    "88bd99e1-0e61-4ae0-a877-401a2d13b49b"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "alert_preference",
+        "message_alerts"
+      ],
+      "writes": [
+        "s|col|public.alert_preference.message_alerts",
+        "n|col|public.alert_preference.message_alerts",
+        "e|col|public.alert_preference.message_alerts"
+      ],
+      "reads": [
+        "n|tbl|public.alert_preference",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "alert_preference",
+        "name": "message_alerts",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'team'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

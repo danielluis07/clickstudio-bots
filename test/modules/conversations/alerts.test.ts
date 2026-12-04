@@ -385,13 +385,12 @@ test("a Bot Handoff whose reservation rolls back raises and announces no Alert",
   expect(notifier.alerts).toEqual([]);
 });
 
-test("a Member starts with Handoff and Team message Alerts on and the rest off", async () => {
+test("a Member starts with Handoff Alerts on, message Alerts for team Conversations only, and the rest off", async () => {
   const { attendant, preferencesOf } = await setup();
 
   expect(await preferencesOf(attendant).get()).toEqual({
     handoff: true,
-    teamMessage: true,
-    anyMessage: false,
+    messageAlerts: "team",
     sound: false,
     browserNotification: false,
   });
@@ -405,7 +404,7 @@ test("a Member who turns Handoff off gets no new Handoff Alerts, keeps the old o
 
   expect(await preferencesOf(attendant).update({ handoff: false })).toMatchObject({
     handoff: false,
-    teamMessage: true,
+    messageAlerts: "team",
   });
   expect((await preferencesOf(scope).get()).handoff).toBe(true);
 
@@ -420,10 +419,10 @@ test("a Member who turns Handoff off gets no new Handoff Alerts, keeps the old o
   expect((await alertsOf(scope).list()).alerts).toMatchObject([{ kind: "handoff", count: 2 }]);
 });
 
-test("turning Any message on raises Alerts for new Contact messages in a Bot-owned Conversation, none for past ones", async () => {
+test("message Alerts for all Conversations raise Alerts for new Contact messages in a Bot-owned Conversation, none for past ones", async () => {
   const { scope, attendant, conversationId, alertsOf, preferencesOf, receive } = await setup();
 
-  await preferencesOf(attendant).update({ anyMessage: true });
+  await preferencesOf(attendant).update({ messageAlerts: "all" });
   expect(await alertsOf(attendant).list()).toEqual({ unread: 0, alerts: [] });
 
   await receive("Vocês abrem sábado?");
@@ -439,27 +438,30 @@ test("turning Any message on raises Alerts for new Contact messages in a Bot-own
   expect(await alertsOf(scope).list()).toEqual({ unread: 0, alerts: [] });
 });
 
-test("in a team-owned Conversation a message raises one Alert per Member: Team message if on, else Any message", async () => {
+test("in a team-owned Conversation a message raises one Team message Alert per Member who wants team or all messages", async () => {
   const { scope, attendant, conversationId, alertsOf, preferencesOf, receive, controls } =
     await setup();
   await controls.takeOver(scope, conversationId);
-  await preferencesOf(scope).update({ anyMessage: true });
-  await preferencesOf(attendant).update({ teamMessage: false, anyMessage: true });
+  await preferencesOf(scope).update({ messageAlerts: "all" });
 
   await receive("Ainda está aí?");
 
-  expect((await alertsOf(scope).list()).alerts).toMatchObject([{ kind: "team_message" }]);
-  expect((await alertsOf(attendant).list()).alerts).toMatchObject([{ kind: "any_message" }]);
+  expect((await alertsOf(scope).list()).alerts).toMatchObject([{ kind: "team_message", count: 1 }]);
+  expect((await alertsOf(attendant).list()).alerts).toMatchObject([
+    { kind: "team_message", count: 1 },
+  ]);
 });
 
-test("a Member who turns Team message off stops getting them and keeps the existing one", async () => {
+test("a Member who picks no message Alerts gets none in team or Bot Conversations and keeps the existing one", async () => {
   const { scope, attendant, conversationId, alertsOf, preferencesOf, receive, controls } =
     await setup();
   await controls.takeOver(scope, conversationId);
   await receive("Ainda está aí?");
 
-  await preferencesOf(attendant).update({ teamMessage: false });
+  await preferencesOf(attendant).update({ messageAlerts: "none" });
   await receive("Oi?");
+  await controls.returnToBot(scope, conversationId);
+  await receive("Alguém?");
 
   expect((await alertsOf(attendant).list()).alerts).toMatchObject([
     { kind: "team_message", count: 1, preview: { text: "Ainda está aí?" } },

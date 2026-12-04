@@ -411,6 +411,11 @@ export const alert = pgTable(
   ],
 );
 
+// Which new Contact messages raise an Alert for a Member (#354): none, only
+// those in Conversations the team owns, or all. Nested, so a message raises at
+// most one Alert per Member.
+export const messageAlertLevels = ["none", "team", "all"] as const;
+
 // A Member's Alert preferences (#217). No row means the defaults below. Raises
 // read it without a lock and only when they pick recipients, so a change
 // applies to Alerts raised after it and never to past ones. Deleted with the
@@ -420,6 +425,9 @@ export const alertPreference = pgTable("alert_preference", {
     .primaryKey()
     .references(() => member.id, { onDelete: "cascade" }),
   handoff: boolean("handoff").notNull().default(true),
+  messageAlerts: text("message_alerts", { enum: messageAlertLevels }).notNull().default("team"),
+  // Replaced by `message_alerts` (#354). No code reads or writes them; a
+  // follow-up migration drops them once no deployed code uses them (ADR 0009).
   teamMessage: boolean("team_message").notNull().default(true),
   anyMessage: boolean("any_message").notNull().default(false),
   sound: boolean("sound").notNull().default(false),

@@ -2,7 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
-import type { AlertPreferences } from "@/modules/conversations/alert-preferences";
+import type { MessageAlertLevel } from "@/modules/conversations/alert-preferences";
+import type { AlertSwitchOption } from "@/modules/conversations/hooks/alert-display";
 import {
   notificationsGranted,
   requestNotificationPermission,
@@ -10,8 +11,8 @@ import {
 } from "@/modules/conversations/hooks/browser-alert-signals";
 import { useTRPC } from "@/trpc/client";
 
-// The Member's own Alert preferences. Each switch saves on its own, shown at
-// once and put back if the save fails.
+// The Member's own Alert preferences. Each switch and the message choice save
+// on their own, shown at once and put back if the save fails.
 export const useAlertPreferences = () => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -40,12 +41,12 @@ export const useAlertPreferences = () => {
 
   // Browser notifications show as on only where this browser allows them, so
   // in a new browser turning the switch on asks for its permission.
-  const isOn = (key: keyof AlertPreferences) =>
+  const isOn = (key: AlertSwitchOption["key"]) =>
     (query.data?.[key] ?? false) && (key !== "browserNotification" || granted);
 
   // Turning browser notifications on is the one moment the browser is asked
   // for permission. If it refuses, the switch stays off.
-  const change = async (key: keyof AlertPreferences, checked: boolean) => {
+  const change = async (key: AlertSwitchOption["key"], checked: boolean) => {
     if (key === "browserNotification") {
       setNotificationsBlocked(false);
       if (checked && !(await requestNotificationPermission())) {
@@ -56,5 +57,16 @@ export const useAlertPreferences = () => {
     update.mutate({ [key]: checked });
   };
 
-  return { query, update, isOn, change, notificationsBlocked };
+  const messageAlerts = query.data?.messageAlerts;
+  const changeMessageAlerts = (level: MessageAlertLevel) => update.mutate({ messageAlerts: level });
+
+  return {
+    query,
+    update,
+    isOn,
+    change,
+    messageAlerts,
+    changeMessageAlerts,
+    notificationsBlocked,
+  };
 };

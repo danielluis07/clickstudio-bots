@@ -602,15 +602,22 @@ describe("tRPC router", () => {
     const ownerB = callerFor({ userId: "owner-b", activeTenantId: "tenant-b" });
     const attendant = callerFor({ userId: "attendant", activeTenantId: "tenant-b" });
 
-    expect(await attendant.alerts.updatePreferences({ anyMessage: true, sound: true })).toEqual({
-      handoff: true,
-      teamMessage: true,
-      anyMessage: true,
+    expect(await attendant.alerts.updatePreferences({ messageAlerts: "all", sound: true })).toEqual(
+      {
+        handoff: true,
+        messageAlerts: "all",
+        sound: true,
+        browserNotification: false,
+      },
+    );
+    expect(await attendant.alerts.preferences()).toMatchObject({
+      messageAlerts: "all",
       sound: true,
-      browserNotification: false,
     });
-    expect(await attendant.alerts.preferences()).toMatchObject({ anyMessage: true, sound: true });
-    expect(await ownerB.alerts.preferences()).toMatchObject({ anyMessage: false, sound: false });
+    expect(await ownerB.alerts.preferences()).toMatchObject({
+      messageAlerts: "team",
+      sound: false,
+    });
 
     expect(
       await codeOf(
@@ -623,6 +630,12 @@ describe("tRPC router", () => {
     expect(await codeOf(callByPath(attendant, "alerts.updatePreferences", { handoff: "no" }))).toBe(
       "BAD_REQUEST",
     );
+    expect(
+      await codeOf(callByPath(attendant, "alerts.updatePreferences", { messageAlerts: "some" })),
+    ).toBe("BAD_REQUEST");
+    expect(
+      await codeOf(callByPath(attendant, "alerts.updatePreferences", { anyMessage: true })),
+    ).toBe("BAD_REQUEST");
     expect((await ownerB.alerts.preferences()).handoff).toBe(true);
   });
 

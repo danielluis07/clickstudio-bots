@@ -3,7 +3,10 @@ export {
   alertChannelLabels,
   alertCountLabel,
   alertKindLabel,
-  alertPreferenceOptions,
+  alertSignalSwitches,
+  alertTriggerSwitches,
+  messageAlertChoice,
+  type AlertSwitchOption,
 } from "@/modules/conversations/hooks/alert-display";
 export {
   alertTabTitle,

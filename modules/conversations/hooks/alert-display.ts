@@ -1,3 +1,7 @@
+import type {
+  AlertPreferences,
+  MessageAlertLevel,
+} from "@/modules/conversations/alert-preferences";
 import type { AlertKind } from "@/modules/conversations/alerts";
 
 // What happened, with how many events the Alert merged.
@@ -5,7 +9,9 @@ export const alertKindLabel = ({ kind, count }: { kind: AlertKind; count: number
   if (kind === "handoff")
     return count > 1 ? `${count} Handoffs para a equipe` : "Handoff para a equipe";
   if (kind === "team_message")
-    return count > 1 ? `${count} novas mensagens na equipe` : "Nova mensagem na equipe";
+    return count > 1
+      ? `${count} novas mensagens em conversas com a equipe`
+      : "Nova mensagem em conversa com a equipe";
   return count > 1 ? `${count} novas mensagens` : "Nova mensagem";
 };
 
@@ -18,23 +24,36 @@ export const alertBellLabel = (unread: number) =>
 
 export const alertChannelLabels = { whatsapp: "WhatsApp" } as const;
 
-// The switches of the Notificações settings, in order.
-export const alertPreferenceOptions = [
+// A preference shown as a switch, with its label and what it covers.
+export type AlertSwitchOption = {
+  key: Exclude<keyof AlertPreferences, "messageAlerts">;
+  label: string;
+  description: string;
+};
+
+// The Notificações settings: what raises an Alert, then how the Member is told.
+export const alertTriggerSwitches = [
   {
     key: "handoff",
     label: "Handoff para a equipe",
-    description: "Quando o Bot passa uma conversa para a equipe.",
+    description: "Quando o Bot não consegue seguir e passa a conversa para alguém da equipe.",
   },
-  {
-    key: "teamMessage",
-    label: "Mensagens em conversas da equipe",
-    description: "Quando um contato escreve numa conversa que a equipe assumiu.",
-  },
-  {
-    key: "anyMessage",
-    label: "Qualquer mensagem",
-    description: "Quando um contato escreve em qualquer conversa, inclusive as do Bot.",
-  },
+] as const satisfies readonly AlertSwitchOption[];
+
+// Which new Contact messages raise an Alert, from none to all.
+export const messageAlertChoice = {
+  label: "Novas mensagens de contatos",
+  options: [
+    { value: "none", label: "Nenhuma" },
+    { value: "team", label: "Só nas conversas que a equipe atende" },
+    { value: "all", label: "Em todas as conversas, inclusive as do Bot" },
+  ],
+} as const satisfies {
+  label: string;
+  options: readonly { value: MessageAlertLevel; label: string }[];
+};
+
+export const alertSignalSwitches = [
   {
     key: "sound",
     label: "Tocar som",
@@ -43,6 +62,6 @@ export const alertPreferenceOptions = [
   {
     key: "browserNotification",
     label: "Notificação do navegador",
-    description: "Avisa quando o painel está aberto em segundo plano.",
+    description: "Mostra um aviso do sistema quando o painel está aberto em outra aba ou janela.",
   },
-] as const;
+] as const satisfies readonly AlertSwitchOption[];
