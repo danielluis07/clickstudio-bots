@@ -426,10 +426,6 @@ export const alertPreference = pgTable("alert_preference", {
     .references(() => member.id, { onDelete: "cascade" }),
   handoff: boolean("handoff").notNull().default(true),
   messageAlerts: text("message_alerts", { enum: messageAlertLevels }).notNull().default("team"),
-  // Replaced by `message_alerts` (#354). No code reads or writes them; a
-  // follow-up migration drops them once no deployed code uses them (ADR 0009).
-  teamMessage: boolean("team_message").notNull().default(true),
-  anyMessage: boolean("any_message").notNull().default(false),
   sound: boolean("sound").notNull().default(false),
   browserNotification: boolean("browser_notification").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
