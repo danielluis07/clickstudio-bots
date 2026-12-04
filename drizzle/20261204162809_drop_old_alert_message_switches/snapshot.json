@@ -1,0 +1,57 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d06bed74-6318-4c41-9730-ad1395de92be",
+  "prevIds": [
+    "7840c9ca-b4e7-460d-ad08-cb895583bcde"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "alert_preference",
+        "team_message"
+      ],
+      "writes": [
+        "s|col|public.alert_preference.team_message",
+        "n|col|public.alert_preference.team_message",
+        "e|col|public.alert_preference.team_message"
+      ],
+      "reads": [
+        "n|tbl|public.alert_preference",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "alert_preference",
+        "any_message"
+      ],
+      "writes": [
+        "s|col|public.alert_preference.any_message",
+        "n|col|public.alert_preference.any_message",
+        "e|col|public.alert_preference.any_message"
+      ],
+      "reads": [
+        "n|tbl|public.alert_preference",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"alert_preference\",\"team_message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"alert_preference\",\"any_message\"]"
+    }
+  ]
+}

@@ -16,11 +16,15 @@ const migration = readFileSync(
 );
 const members = ["all-both", "all-only", "team-only", "neither", "no-row"];
 
-// The fully migrated harness already has the column: take it away, save the
-// old switches as the previous release did, and run the migration over them.
+// The fully migrated harness has the column and no longer the old switches
+// (dropped by a later migration): put the table back as the previous release
+// had it, save the old switches as it did, and run the migration over them.
 const migrateWith = (saved: Record<string, { team: boolean; any: boolean }>) =>
   db.transaction(async (tx) => {
     await tx.execute(sql`alter table alert_preference drop column message_alerts`);
+    await tx.execute(sql`alter table alert_preference
+      add column team_message boolean default true not null,
+      add column any_message boolean default false not null`);
     for (const [userId, { team, any }] of Object.entries(saved))
       await tx.execute(sql`insert into alert_preference
         (member_id, handoff, team_message, any_message, sound, browser_notification, updated_at)
