@@ -1,13 +1,16 @@
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/database";
-import { alertPreference } from "@/db/schema";
+import { alertPreference, type messageAlertLevels } from "@/db/schema";
 import type { TenantScope } from "@/modules/tenancy";
 import type { Clock } from "@/platform/clock";
 
+// Which new Contact messages raise an Alert: none, only those in
+// Conversations the team owns, or all.
+export type MessageAlertLevel = (typeof messageAlertLevels)[number];
+
 export type AlertPreferences = {
   handoff: boolean;
-  teamMessage: boolean;
-  anyMessage: boolean;
+  messageAlerts: MessageAlertLevel;
   sound: boolean;
   browserNotification: boolean;
 };
@@ -15,16 +18,14 @@ export type AlertPreferences = {
 // What a Member has before they change anything (#217).
 export const defaultAlertPreferences: AlertPreferences = {
   handoff: true,
-  teamMessage: true,
-  anyMessage: false,
+  messageAlerts: "team",
   sound: false,
   browserNotification: false,
 };
 
 const columns = {
   handoff: alertPreference.handoff,
-  teamMessage: alertPreference.teamMessage,
-  anyMessage: alertPreference.anyMessage,
+  messageAlerts: alertPreference.messageAlerts,
   sound: alertPreference.sound,
   browserNotification: alertPreference.browserNotification,
 };
@@ -43,7 +44,7 @@ export const createMemberAlertPreferences = (
     return stored ?? defaultAlertPreferences;
   },
 
-  // Changes only the switches given and returns them all.
+  // Changes only the preferences given and returns them all.
   async update(changes: Partial<AlertPreferences>): Promise<AlertPreferences> {
     const now = clock.now();
     const [saved] = await db

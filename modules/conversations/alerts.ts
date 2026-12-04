@@ -38,8 +38,7 @@ const membersWithPreferences = async (tx: Transaction, tenantId: string) => {
     .select({
       id: member.id,
       handoff: alertPreference.handoff,
-      teamMessage: alertPreference.teamMessage,
-      anyMessage: alertPreference.anyMessage,
+      messageAlerts: alertPreference.messageAlerts,
     })
     .from(member)
     .leftJoin(alertPreference, eq(alertPreference.memberId, member.id))
@@ -47,8 +46,7 @@ const membersWithPreferences = async (tx: Transaction, tenantId: string) => {
   return rows.map((row) => ({
     id: row.id,
     handoff: row.handoff ?? defaultAlertPreferences.handoff,
-    teamMessage: row.teamMessage ?? defaultAlertPreferences.teamMessage,
-    anyMessage: row.anyMessage ?? defaultAlertPreferences.anyMessage,
+    messageAlerts: row.messageAlerts ?? defaultAlertPreferences.messageAlerts,
   }));
 };
 
@@ -110,9 +108,9 @@ export const raiseHandoffAlerts = async (
 };
 
 // Raises an Alert about a new Contact message for every Member who wants one:
-// a Team message Alert when the team owns the Conversation and the Member has
-// that kind on, otherwise an Any message Alert if they have that on. A Member
-// gets at most one Alert per message.
+// a Team message Alert when the team owns the Conversation and the Member wants
+// messages in team or all Conversations, an Any message Alert in a Bot-owned
+// Conversation when they want all. A Member gets at most one Alert per message.
 export const raiseMessageAlerts = async (
   tx: Transaction,
   scope: { tenantId: string },
@@ -122,8 +120,9 @@ export const raiseMessageAlerts = async (
 ): Promise<AlertPing[]> => {
   const members = await membersWithPreferences(tx, scope.tenantId);
   const recipients = members.flatMap((m): { memberId: string; kind: AlertKind }[] => {
-    if (owner === "team" && m.teamMessage) return [{ memberId: m.id, kind: "team_message" }];
-    if (m.anyMessage) return [{ memberId: m.id, kind: "any_message" }];
+    if (m.messageAlerts === "none") return [];
+    if (owner === "team") return [{ memberId: m.id, kind: "team_message" }];
+    if (m.messageAlerts === "all") return [{ memberId: m.id, kind: "any_message" }];
     return [];
   });
   return insertAlerts(tx, scope.tenantId, conversationId, eventKey, recipients);

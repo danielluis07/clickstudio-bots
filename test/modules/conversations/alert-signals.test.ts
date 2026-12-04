@@ -72,7 +72,7 @@ test("three background tabs play one sound and show one notification, with no me
   expect(browser.notifications).toEqual([
     {
       title: "Maria Souza",
-      body: "Nova mensagem na equipe",
+      body: "Nova mensagem em conversa com a equipe",
       tag: "alert-a",
       conversationId: "conversation-a",
     },
@@ -173,7 +173,7 @@ test("a later event merged into the same Alert signals again, once", async () =>
 
   expect(browser.sounds).toHaveLength(2);
   expect(browser.notifications.map((n) => n.body)).toEqual([
-    "Nova mensagem na equipe",
-    "2 novas mensagens na equipe",
+    "Nova mensagem em conversa com a equipe",
+    "2 novas mensagens em conversas com a equipe",
   ]);
 });
